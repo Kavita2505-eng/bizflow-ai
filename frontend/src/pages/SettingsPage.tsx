@@ -1,0 +1,273 @@
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useBizFlow } from '../context/bizFlowStore'
+import type { PlanTier } from '../types/bizflow'
+
+type SettingsTab = 'profile' | 'alerts' | 'billing'
+
+const PLANS: Array<{
+  tier: PlanTier
+  price: string
+  description: string
+  features: string[]
+}> = [
+  {
+    tier: 'Starter',
+    price: '₹0 / mo',
+    description: 'Essential inventory & order tracking for growing stores.',
+    features: ['Up to 500 SKUs', 'Basic AI insights', 'CSV report exports'],
+  },
+  {
+    tier: 'Growth Pro',
+    price: '₹2,499 / mo',
+    description: 'Automated restock alerts and multi-team workflows.',
+    features: ['Unlimited SKUs', 'Smart AI forecasting', 'Priority team support'],
+  },
+  {
+    tier: 'Enterprise',
+    price: '₹7,999 / mo',
+    description: 'Dedicated infrastructure and custom ERP integrations.',
+    features: ['Multi-warehouse sync', 'Custom AI models', '24/7 SLA'],
+  },
+]
+
+export function SettingsPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { settings, updateSettings, resetDemoData } = useBizFlow()
+
+  const tabParam = searchParams.get('tab')
+  const activeTab: SettingsTab =
+    tabParam === 'alerts' || tabParam === 'billing' ? tabParam : 'profile'
+
+  const [businessName, setBusinessName] = useState(settings.businessName)
+  const [adminName, setAdminName] = useState(settings.adminName)
+  const [adminRole, setAdminRole] = useState(settings.adminRole)
+  const [adminEmail, setAdminEmail] = useState(settings.adminEmail)
+  const [lowStockThreshold, setLowStockThreshold] = useState(
+    String(settings.lowStockThreshold)
+  )
+  const [saveMessage, setSaveMessage] = useState<string | null>(null)
+
+  const switchTab = (tab: SettingsTab) => {
+    setSearchParams({ tab })
+  }
+
+  const showToast = (msg: string) => {
+    setSaveMessage(msg)
+    setTimeout(() => setSaveMessage(null), 3000)
+  }
+
+  const handleProfileSave = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    updateSettings({
+      businessName: businessName.trim() || 'BizFlow Retail Pvt. Ltd.',
+      adminName: adminName.trim() || 'Business Admin',
+      adminRole: adminRole.trim() || 'Administrator',
+      adminEmail: adminEmail.trim() || 'admin@bizflow.ai',
+    })
+    showToast('Business profile saved!')
+  }
+
+  const handleAlertsSave = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const threshold = Math.max(1, Number(lowStockThreshold) || 10)
+    updateSettings({
+      lowStockThreshold: threshold,
+    })
+    showToast('Alert threshold updated!')
+  }
+
+  const handleReset = () => {
+    resetDemoData()
+    setBusinessName('BizFlow Retail Pvt. Ltd.')
+    setAdminName('Business Admin')
+    setAdminRole('Administrator')
+    setAdminEmail('admin@bizflow.ai')
+    setLowStockThreshold('10')
+    showToast('Demo data restored to defaults.')
+  }
+
+  return (
+    <section className="panel">
+      <div className="page-toolbar">
+        <div className="toolbar-filters">
+          <button
+            type="button"
+            className={`tab-pill${activeTab === 'profile' ? ' active' : ''}`}
+            onClick={() => switchTab('profile')}
+          >
+            Business Profile
+          </button>
+          <button
+            type="button"
+            className={`tab-pill${activeTab === 'alerts' ? ' active' : ''}`}
+            onClick={() => switchTab('alerts')}
+          >
+            Alerts &amp; Data
+          </button>
+          <button
+            type="button"
+            className={`tab-pill${activeTab === 'billing' ? ' active' : ''}`}
+            onClick={() => switchTab('billing')}
+          >
+            Plans &amp; Billing
+          </button>
+        </div>
+        {saveMessage && <span className="save-toast">{saveMessage}</span>}
+      </div>
+
+      {activeTab === 'profile' && (
+        <form className="settings-form" onSubmit={handleProfileSave}>
+          <div className="form-row">
+            <div className="form-field">
+              <label htmlFor="biz-name">Business Name</label>
+              <input
+                id="biz-name"
+                type="text"
+                className="form-input"
+                value={businessName}
+                onChange={(e) => setBusinessName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="admin-email">Admin Email</label>
+              <input
+                id="admin-email"
+                type="email"
+                className="form-input"
+                value={adminEmail}
+                onChange={(e) => setAdminEmail(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="form-row">
+            <div className="form-field">
+              <label htmlFor="admin-name">Administrator Name</label>
+              <input
+                id="admin-name"
+                type="text"
+                className="form-input"
+                value={adminName}
+                onChange={(e) => setAdminName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="form-field">
+              <label htmlFor="admin-role">Role Title</label>
+              <input
+                id="admin-role"
+                type="text"
+                className="form-input"
+                value={adminRole}
+                onChange={(e) => setAdminRole(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="settings-actions">
+            <button type="submit" className="primary-btn">
+              Save Profile Changes
+            </button>
+          </div>
+        </form>
+      )}
+
+      {activeTab === 'alerts' && (
+        <div className="settings-alerts-wrap">
+          <form className="settings-form" onSubmit={handleAlertsSave}>
+            <div className="form-field">
+              <label htmlFor="low-stock-threshold">
+                Low Stock Alert Threshold (units)
+              </label>
+              <input
+                id="low-stock-threshold"
+                type="number"
+                min="1"
+                className="form-input"
+                value={lowStockThreshold}
+                onChange={(e) => setLowStockThreshold(e.target.value)}
+              />
+            </div>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={settings.lowStockAlertsEnabled}
+                onChange={(e) =>
+                  updateSettings({ lowStockAlertsEnabled: e.target.checked })
+                }
+              />
+              <span>Show live low-stock alerts in topbar notifications</span>
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={settings.emailDigestEnabled}
+                onChange={(e) =>
+                  updateSettings({ emailDigestEnabled: e.target.checked })
+                }
+              />
+              <span>Enable daily AI summary digest</span>
+            </label>
+
+            <div className="settings-actions">
+              <button type="submit" className="primary-btn">
+                Save Preferences
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={handleReset}
+              >
+                Reset Demo Data
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {activeTab === 'billing' && (
+        <div className="plans-grid">
+          {PLANS.map((plan) => {
+            const isCurrent = settings.plan === plan.tier
+            return (
+              <article
+                key={plan.tier}
+                className={`plan-card${isCurrent ? ' current' : ''}`}
+              >
+                <div className="plan-header">
+                  <h4>{plan.tier}</h4>
+                  {isCurrent && <span className="status completed">Active</span>}
+                </div>
+                <div className="plan-price">{plan.price}</div>
+                <p>{plan.description}</p>
+                <ul>
+                  {plan.features.map((feat) => (
+                    <li key={feat}>✓ {feat}</li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className={isCurrent ? 'secondary-btn' : 'primary-btn'}
+                  disabled={isCurrent}
+                  onClick={() => {
+                    updateSettings({ plan: plan.tier })
+                    showToast(`Switched to ${plan.tier} plan!`)
+                  }}
+                >
+                  {isCurrent ? 'Current Plan' : `Switch to ${plan.tier}`}
+                </button>
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}

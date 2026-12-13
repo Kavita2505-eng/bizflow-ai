@@ -1,0 +1,477 @@
+import { useMemo, useState } from 'react'
+import type { FormEvent } from 'react'
+import { Modal } from '../components/Modal'
+import { useBizFlow } from '../context/bizFlowStore'
+import { formatINR } from '../data/initialData'
+import type { Product } from '../types/bizflow'
+
+const CATEGORIES = [
+  'Clothing',
+  'Footwear',
+  'Accessories',
+  'Electronics',
+  'Home & Living',
+  'Other',
+]
+
+interface ProductFormState {
+  name: string
+  sku: string
+  category: string
+  price: string
+  stock: string
+}
+
+const EMPTY_FORM: ProductFormState = {
+  name: '',
+  sku: '',
+  category: 'Clothing',
+  price: '',
+  stock: '',
+}
+
+export function InventoryPage() {
+  const { products, settings, addProduct, updateProduct, deleteProduct } = useBizFlow()
+
+  const [searchTerm, setSearchTerm] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('All')
+  const [stockFilter, setStockFilter] = useState<'all' | 'in_stock' | 'low_stock' | 'out_of_stock'>('all')
+
+  const [isFormOpen, setIsFormOpen] = useState(false)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  const [formState, setFormState] = useState<ProductFormState>(EMPTY_FORM)
+  const [formError, setFormError] = useState<string | null>(null)
+
+  const [productToDelete, setProductToDelete] = useState<Product | null>(null)
+
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>(CATEGORIES)
+    products.forEach((p) => set.add(p.category))
+    return ['All', ...Array.from(set)]
+  }, [products])
+
+  const filteredProducts = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase()
+    return products.filter((product) => {
+      const matchesSearch =
+        !q ||
+        product.name.toLowerCase().includes(q) ||
+        product.sku.toLowerCase().includes(q) ||
+        product.category.toLowerCase().includes(q)
+
+      const matchesCategory =
+        categoryFilter === 'All' || product.category === categoryFilter
+
+      const matchesStock =
+        stockFilter === 'all' ||
+        (stockFilter === 'in_stock' && product.stock >= settings.lowStockThreshold) ||
+        (stockFilter === 'low_stock' &&
+          product.stock > 0 &&
+          product.stock < settings.lowStockThreshold) ||
+        (stockFilter === 'out_of_stock' && product.stock === 0)
+
+      return matchesSearch && matchesCategory && matchesStock
+    })
+  }, [products, searchTerm, categoryFilter, stockFilter, settings.lowStockThreshold])
+
+  const summary = useMemo(() => {
+    const totalUnits = products.reduce((sum, p) => sum + p.stock, 0)
+    const lowStock = products.filter(
+      (p) => p.stock < settings.lowStockThreshold
+    ).length
+    const inventoryValue = products.reduce((sum, p) => sum + p.price * p.stock, 0)
+
+    return {
+      totalSkus: products.length,
+      totalUnits,
+      lowStock,
+      inventoryValue,
+    }
+  }, [products, settings.lowStockThreshold])
+
+  const openAddModal = () => {
+    setEditingProduct(null)
+    setFormState(EMPTY_FORM)
+    setFormError(null)
+    setIsFormOpen(true)
+  }
+
+  const openEditModal = (product: Product) => {
+    setEditingProduct(product)
+    setFormState({
+      name: product.name,
+      sku: product.sku,
+      category: product.category,
+      price: String(product.price),
+      stock: String(product.stock),
+    })
+    setFormError(null)
+    setIsFormOpen(true)
+  }
+
+  const closeFormModal = () => {
+    setIsFormOpen(false)
+    setEditingProduct(null)
+    setFormError(null)
+  }
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+
+    const name = formState.name.trim()
+    const sku = formState.sku.trim().toUpperCase()
+    const category = formState.category.trim() || 'Other'
+    const price = Number(formState.price)
+    const stock = Number(formState.stock)
+
+    if (!name) {
+      setFormError('Please enter a product name.')
+      return
+    }
+    if (!sku) {
+      setFormError('Please enter a valid SKU.')
+      return
+    }
+    if (Number.isNaN(price) || price < 0) {
+      setFormError('Price must be a valid non-negative number.')
+      return
+    }
+    if (!Number.isInteger(stock) || stock < 0) {
+      setFormError('Stock must be a valid whole number (0 or greater).')
+      return
+    }
+
+    const duplicateSku = products.some(
+      (p) =>
+        p.sku.toLowerCase() === sku.toLowerCase() &&
+        p.id !== editingProduct?.id
+    )
+    if (duplicateSku) {
+      setFormError(`SKU "${sku}" already exists. Please use a unique SKU.`)
+      return
+    }
+
+    const payload = { name, sku, category, price, stock }
+
+    if (editingProduct) {
+      updateProduct(editingProduct.id, payload)
+    } else {
+      addProduct(payload)
+    }
+
+    closeFormModal()
+  }
+
+  const confirmDelete = () => {
+    if (!productToDelete) return
+    deleteProduct(productToDelete.id)
+    setProductToDelete(null)
+  }
+
+  const getStockBadge = (stock: number) => {
+    if (stock === 0) {
+      return { className: 'status out-of-stock', label: '0 · Out of stock' }
+    }
+    if (stock < settings.lowStockThreshold) {
+      return { className: 'status pending', label: `${stock} · Low stock` }
+    }
+    return { className: 'status completed', label: `${stock} · In stock` }
+  }
+
+  return (
+    <>
+      <section className="stats-grid">
+        <article className="stat-card">
+          <div className="stat-top">
+            <span>Total Products</span>
+            <div className="stat-icon">▣</div>
+          </div>
+          <h2>{summary.totalSkus}</h2>
+          <p>Active catalog SKUs</p>
+        </article>
+
+        <article className="stat-card">
+          <div className="stat-top">
+            <span>Units in Stock</span>
+            <div className="stat-icon">▤</div>
+          </div>
+          <h2>{summary.totalUnits.toLocaleString('en-IN')}</h2>
+          <p>Across all categories</p>
+        </article>
+
+        <article className="stat-card">
+          <div className="stat-top">
+            <span>Low Stock Alerts</span>
+            <div className="stat-icon">⚠</div>
+          </div>
+          <h2>{summary.lowStock}</h2>
+          <p>Below {settings.lowStockThreshold} units</p>
+        </article>
+
+        <article className="stat-card">
+          <div className="stat-top">
+            <span>Inventory Value</span>
+            <div className="stat-icon">₹</div>
+          </div>
+          <h2>{formatINR(summary.inventoryValue)}</h2>
+          <p>Total stock valuation</p>
+        </article>
+      </section>
+
+      <section className="panel">
+        <div className="page-toolbar">
+          <div className="toolbar-filters">
+            <input
+              type="search"
+              className="form-input toolbar-search"
+              placeholder="Search by product name or SKU..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              aria-label="Search products"
+            />
+            <select
+              className="form-select"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filter by category"
+            >
+              {availableCategories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat === 'All' ? 'All Categories' : cat}
+                </option>
+              ))}
+            </select>
+            <select
+              className="form-select"
+              value={stockFilter}
+              onChange={(e) =>
+                setStockFilter(
+                  e.target.value as 'all' | 'in_stock' | 'low_stock' | 'out_of_stock'
+                )
+              }
+              aria-label="Filter by stock level"
+            >
+              <option value="all">All Stock Levels</option>
+              <option value="in_stock">In Stock</option>
+              <option value="low_stock">Low Stock (&lt;{settings.lowStockThreshold})</option>
+              <option value="out_of_stock">Out of Stock</option>
+            </select>
+          </div>
+
+          <button type="button" className="primary-btn" onClick={openAddModal}>
+            + Add Product
+          </button>
+        </div>
+
+        <div className="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>PRODUCT NAME</th>
+                <th>SKU</th>
+                <th>CATEGORY</th>
+                <th>PRICE</th>
+                <th>STOCK</th>
+                <th>ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredProducts.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="empty-table-cell">
+                    No products match your current filters. Click &ldquo;+ Add Product&rdquo; to add one.
+                  </td>
+                </tr>
+              ) : (
+                filteredProducts.map((product) => {
+                  const badge = getStockBadge(product.stock)
+                  return (
+                    <tr key={product.id}>
+                      <td>
+                        <div className="table-product-cell">
+                          <span className="product-mini-icon">▦</span>
+                          <strong>{product.name}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        <code className="sku-badge">{product.sku}</code>
+                      </td>
+                      <td>{product.category}</td>
+                      <td>
+                        <strong>{formatINR(product.price)}</strong>
+                      </td>
+                      <td>
+                        <span className={badge.className}>{badge.label}</span>
+                      </td>
+                      <td>
+                        <div className="table-actions">
+                          <button
+                            type="button"
+                            className="action-btn edit-btn"
+                            onClick={() => openEditModal(product)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="action-btn delete-btn"
+                            onClick={() => setProductToDelete(product)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <Modal
+        isOpen={isFormOpen}
+        title={editingProduct ? 'Edit Product' : 'Add New Product'}
+        subtitle={
+          editingProduct
+            ? `Updating details for ${editingProduct.name}`
+            : 'Fill in the product details to add it to inventory.'
+        }
+        onClose={closeFormModal}
+      >
+        <form className="modal-form" onSubmit={handleSubmit}>
+          {formError && <div className="form-error">{formError}</div>}
+
+          <div className="form-field">
+            <label htmlFor="product-name">Product Name</label>
+            <input
+              id="product-name"
+              type="text"
+              className="form-input"
+              placeholder="e.g. Classic Cotton Hoodie"
+              value={formState.name}
+              onChange={(e) =>
+                setFormState((prev) => ({ ...prev, name: e.target.value }))
+              }
+              required
+            />
+          </div>
+
+          <div className="form-row">
+            <div className="form-field">
+              <label htmlFor="product-sku">SKU</label>
+              <input
+                id="product-sku"
+                type="text"
+                className="form-input"
+                placeholder="e.g. SKU-CLT-405"
+                value={formState.sku}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, sku: e.target.value }))
+                }
+                required
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="product-category">Category</label>
+              <select
+                id="product-category"
+                className="form-select full-width"
+                value={formState.category}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, category: e.target.value }))
+                }
+              >
+                {CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="form-row">
+            <div className="form-field">
+              <label htmlFor="product-price">Price (₹)</label>
+              <input
+                id="product-price"
+                type="number"
+                min="0"
+                step="1"
+                className="form-input"
+                placeholder="1499"
+                value={formState.price}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, price: e.target.value }))
+                }
+                required
+              />
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="product-stock">Stock Quantity</label>
+              <input
+                id="product-stock"
+                type="number"
+                min="0"
+                step="1"
+                className="form-input"
+                placeholder="50"
+                value={formState.stock}
+                onChange={(e) =>
+                  setFormState((prev) => ({ ...prev, stock: e.target.value }))
+                }
+                required
+              />
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={closeFormModal}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="primary-btn">
+              {editingProduct ? 'Save Changes' : 'Add Product'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(productToDelete)}
+        title="Delete Product"
+        subtitle="This action removes the product from your inventory list."
+        onClose={() => setProductToDelete(null)}
+      >
+        <p className="confirm-text">
+          Are you sure you want to delete{' '}
+          <strong>{productToDelete?.name}</strong> (
+          <code>{productToDelete?.sku}</code>)?
+        </p>
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setProductToDelete(null)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="danger-btn"
+            onClick={confirmDelete}
+          >
+            Delete Product
+          </button>
+        </div>
+      </Modal>
+    </>
+  )
+}
