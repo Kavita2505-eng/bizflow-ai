@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useBizFlow } from '../context/bizFlowStore'
-import { formatINR } from '../data/initialData'
+import { formatINR, getProductUnit } from '../data/initialData'
 
 const WEEKLY_SALES = [
   { day: 'Mon', height: 45 },
@@ -22,12 +22,14 @@ const MONTHLY_SALES = [
 
 export function DashboardPage() {
   const navigate = useNavigate()
-  const { products, orders, customers, settings } = useBizFlow()
+  const { products, orders, sales, customers, settings } = useBizFlow()
   const [salesPeriod, setSalesPeriod] = useState<'This week' | 'This month'>('This week')
 
   const totalRevenue = useMemo(
-    () => orders.reduce((sum, order) => sum + order.amount, 0),
-    [orders]
+    () =>
+      orders.reduce((sum, order) => sum + order.amount, 0) +
+      sales.reduce((sum, sale) => sum + sale.totalAmount, 0),
+    [orders, sales]
   )
 
   const lowStockCount = useMemo(
@@ -229,26 +231,30 @@ export function DashboardPage() {
               View all →
             </button>
           </div>
-          {topProducts.map((product) => (
-            <div className="product-row" key={product.id}>
-              <div className="product-image">▦</div>
-              <div className="product-info">
-                <strong>{product.name}</strong>
-                <small>
-                  {product.category} · {formatINR(product.price)}
-                </small>
+          {topProducts.map((product) => {
+            const unit = getProductUnit(product)
+            return (
+              <div className="product-row" key={product.id}>
+                <div className="product-image">▦</div>
+                <div className="product-info">
+                  <strong>{product.name}</strong>
+                  <small>
+                    {product.category} · {formatINR(product.price)}
+                    {unit !== 'piece' ? `/${unit}` : ''}
+                  </small>
+                </div>
+                <span
+                  className={
+                    product.stock < settings.lowStockThreshold
+                      ? 'stock-low'
+                      : 'stock-good'
+                  }
+                >
+                  {product.stock} {unit} left
+                </span>
               </div>
-              <span
-                className={
-                  product.stock < settings.lowStockThreshold
-                    ? 'stock-low'
-                    : 'stock-good'
-                }
-              >
-                {product.stock} left
-              </span>
-            </div>
-          ))}
+            )
+          })}
         </article>
       </section>
     </>

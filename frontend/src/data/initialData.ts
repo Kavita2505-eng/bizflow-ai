@@ -4,6 +4,10 @@ import type {
   Employee,
   Order,
   Product,
+  ProductUnit,
+  PurchaseOrder,
+  Sale,
+  Supplier,
 } from '../types/bizflow'
 
 export const INITIAL_PRODUCTS: Product[] = [
@@ -13,6 +17,8 @@ export const INITIAL_PRODUCTS: Product[] = [
     sku: 'SKU-CLT-101',
     category: 'Clothing',
     price: 1499,
+    purchaseCost: 820,
+    unit: 'piece',
     stock: 124,
   },
   {
@@ -21,6 +27,8 @@ export const INITIAL_PRODUCTS: Product[] = [
     sku: 'SKU-FTW-204',
     category: 'Footwear',
     price: 2999,
+    purchaseCost: 1750,
+    unit: 'piece',
     stock: 8,
   },
   {
@@ -29,6 +37,8 @@ export const INITIAL_PRODUCTS: Product[] = [
     sku: 'SKU-CLT-108',
     category: 'Clothing',
     price: 3499,
+    purchaseCost: 2100,
+    unit: 'piece',
     stock: 42,
   },
   {
@@ -37,6 +47,8 @@ export const INITIAL_PRODUCTS: Product[] = [
     sku: 'SKU-FTW-215',
     category: 'Footwear',
     price: 2199,
+    purchaseCost: 1320,
+    unit: 'piece',
     stock: 4,
   },
   {
@@ -45,6 +57,8 @@ export const INITIAL_PRODUCTS: Product[] = [
     sku: 'SKU-ACC-302',
     category: 'Accessories',
     price: 899,
+    purchaseCost: 480,
+    unit: 'piece',
     stock: 67,
   },
   {
@@ -53,6 +67,8 @@ export const INITIAL_PRODUCTS: Product[] = [
     sku: 'SKU-ACC-319',
     category: 'Accessories',
     price: 1299,
+    purchaseCost: 700,
+    unit: 'piece',
     stock: 19,
   },
 ]
@@ -197,6 +213,79 @@ export const INITIAL_SETTINGS: BusinessSettings = {
   lowStockAlertsEnabled: true,
   emailDigestEnabled: true,
   plan: 'Starter',
+}
+
+export const INITIAL_SALES: Sale[] = []
+
+export const INITIAL_SUPPLIERS: Supplier[] = [
+  {
+    id: 'sup-1',
+    name: 'Vanguard Apparel Mills',
+    phone: '+91 98210 77811',
+    email: 'dispatch@vanguardmills.example.in',
+    address: 'Plot 14, Textile Park, Surat, Gujarat 395003',
+  },
+  {
+    id: 'sup-2',
+    name: 'Apex Footwear Distributors',
+    phone: '+91 98114 55209',
+    email: 'orders@apexfootwear.example.in',
+    address: '42 Industrial Estate, Agra, UP 282004',
+  },
+  {
+    id: 'sup-3',
+    name: 'Metro Essentials Supply Co.',
+    phone: '+91 97689 12045',
+    email: 'sales@metroessentials.example.in',
+    address: 'B-18 MIDC Logistics Hub, Pune, MH 411019',
+  },
+]
+
+export const INITIAL_PURCHASE_ORDERS: PurchaseOrder[] = [
+  {
+    id: '#PO-2001',
+    date: '2026-12-10',
+    supplierId: 'sup-1',
+    supplierName: 'Vanguard Apparel Mills',
+    supplierPhone: '+91 98210 77811',
+    supplierEmail: 'dispatch@vanguardmills.example.in',
+    supplierAddress: 'Plot 14, Textile Park, Surat, Gujarat 395003',
+    items: [
+      {
+        productId: 'prod-1',
+        productName: 'Premium T-Shirt',
+        sku: 'SKU-CLT-101',
+        unit: 'piece',
+        orderedQty: 30,
+        receivedQty: 30,
+        purchasePrice: 820,
+        lineTotal: 24600,
+      },
+    ],
+    totalCost: 24600,
+    status: 'Received',
+    paymentStatus: 'Paid (Recorded Locally)',
+    notes: 'Seasonal cotton tee restock',
+    receivedReceipts: ['rcv-seed-2001'],
+  },
+]
+
+export function isWeightBasedRice(
+  product: Pick<Product, 'name' | 'sku'>
+): boolean {
+  return (
+    product.name.trim().toLowerCase() === 'rice' ||
+    product.sku.trim().toUpperCase() === 'SKU:RICE001'
+  )
+}
+
+export function getProductUnit(
+  product: Pick<Product, 'name' | 'sku' | 'unit'>
+): ProductUnit {
+  if (isWeightBasedRice(product) && (!product.unit || product.unit === 'piece')) {
+    return 'kg'
+  }
+  return product.unit ?? 'piece'
 }
 
 export function formatINR(amount: number): string {

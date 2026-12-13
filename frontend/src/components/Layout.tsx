@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useBizFlow } from '../context/bizFlowStore'
-import { formatINR } from '../data/initialData'
+import { formatINR, getProductUnit } from '../data/initialData'
 import { Modal } from './Modal'
 
 interface RouteMeta {
@@ -14,9 +14,21 @@ const ROUTE_META: Record<string, RouteMeta> = {
     title: 'Dashboard',
     subtitle: "Welcome back! Here's what's happening with your business.",
   },
+  '/pos': {
+    title: 'POS Billing',
+    subtitle: 'Create bills from inventory, manage cart items, and record payments.',
+  },
+  '/sales-history': {
+    title: 'Sales History',
+    subtitle: 'Review completed point-of-sale bills, receipts, and payment records.',
+  },
   '/inventory': {
     title: 'Inventory Management',
     subtitle: 'Manage your product catalog, stock levels, SKUs, and pricing.',
+  },
+  '/purchases': {
+    title: 'Purchase & Restocking',
+    subtitle: 'Manage suppliers, purchase orders, incoming stock receipts, and reorder alerts.',
   },
   '/orders': {
     title: 'Orders',
@@ -55,7 +67,7 @@ function getInitials(name: string): string {
 export function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { products, orders, customers, employees, settings } = useBizFlow()
+  const { products, orders, sales, suppliers, purchaseOrders, customers, employees, settings } = useBizFlow()
 
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -97,7 +109,7 @@ export function Layout() {
         items.push({
           type: 'Product',
           label: p.name,
-          detail: `${p.sku} · ${formatINR(p.price)} · ${p.stock} in stock`,
+          detail: `${p.sku} · ${formatINR(p.price)} · ${p.stock} ${getProductUnit(p)} in stock`,
           path: '/inventory',
         })
       })
@@ -116,6 +128,55 @@ export function Layout() {
           label: `${o.id} — ${o.customer}`,
           detail: `${o.product} · ${formatINR(o.amount)} · ${o.status}`,
           path: '/orders',
+        })
+      })
+
+    sales
+      .filter(
+        (s) =>
+          s.id.toLowerCase().includes(q) ||
+          (s.customerName ?? 'Walk-in Customer').toLowerCase().includes(q) ||
+          s.paymentMethod.toLowerCase().includes(q)
+      )
+      .slice(0, 3)
+      .forEach((s) => {
+        items.push({
+          type: 'POS Sale',
+          label: `${s.id} — ${s.customerName ?? 'Walk-in Customer'}`,
+          detail: `${formatINR(s.totalAmount)} · ${s.paymentMethod} · ${s.paymentStatus}`,
+          path: '/sales-history',
+        })
+      })
+
+    purchaseOrders
+      .filter(
+        (po) =>
+          po.id.toLowerCase().includes(q) ||
+          po.supplierName.toLowerCase().includes(q)
+      )
+      .slice(0, 3)
+      .forEach((po) => {
+        items.push({
+          type: 'Purchase',
+          label: `${po.id} — ${po.supplierName}`,
+          detail: `${formatINR(po.totalCost)} · ${po.status}`,
+          path: '/purchases',
+        })
+      })
+
+    suppliers
+      .filter(
+        (sup) =>
+          sup.name.toLowerCase().includes(q) ||
+          sup.email.toLowerCase().includes(q)
+      )
+      .slice(0, 2)
+      .forEach((sup) => {
+        items.push({
+          type: 'Supplier',
+          label: sup.name,
+          detail: `${sup.phone} · ${sup.email}`,
+          path: '/purchases',
         })
       })
 
@@ -153,7 +214,7 @@ export function Layout() {
       })
 
     return items
-  }, [searchQuery, products, orders, customers, employees])
+  }, [searchQuery, products, orders, sales, suppliers, purchaseOrders, customers, employees])
 
   const initials = getInitials(settings.adminName === 'Business Admin' ? 'Karan Kapoor' : settings.adminName)
 
@@ -181,10 +242,28 @@ export function Layout() {
             ▦ <span>Dashboard</span>
           </NavLink>
           <NavLink
+            to="/pos"
+            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+          >
+            ⌘ <span>POS Billing</span>
+          </NavLink>
+          <NavLink
+            to="/sales-history"
+            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+          >
+            🧾 <span>Sales History</span>
+          </NavLink>
+          <NavLink
             to="/inventory"
             className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
           >
             ▣ <span>Inventory</span>
+          </NavLink>
+          <NavLink
+            to="/purchases"
+            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+          >
+            📦 <span>Purchases</span>
           </NavLink>
           <NavLink
             to="/orders"

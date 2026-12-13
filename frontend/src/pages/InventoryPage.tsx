@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
-import { formatINR } from '../data/initialData'
-import type { Product } from '../types/bizflow'
+import { formatINR, getProductUnit, isWeightBasedRice } from '../data/initialData'
+import type { Product, ProductUnit } from '../types/bizflow'
 
 const CATEGORIES = [
   'Clothing',
@@ -14,10 +14,13 @@ const CATEGORIES = [
   'Other',
 ]
 
+const UNITS: ProductUnit[] = ['piece', 'kg', 'litre']
+
 interface ProductFormState {
   name: string
   sku: string
   category: string
+  unit: ProductUnit
   price: string
   stock: string
 }
@@ -26,6 +29,7 @@ const EMPTY_FORM: ProductFormState = {
   name: '',
   sku: '',
   category: 'Clothing',
+  unit: 'piece',
   price: '',
   stock: '',
 }
@@ -102,6 +106,7 @@ export function InventoryPage() {
       name: product.name,
       sku: product.sku,
       category: product.category,
+      unit: getProductUnit(product),
       price: String(product.price),
       stock: String(product.stock),
     })
@@ -136,8 +141,16 @@ export function InventoryPage() {
       setFormError('Price must be a valid non-negative number.')
       return
     }
-    if (!Number.isInteger(stock) || stock < 0) {
-      setFormError('Stock must be a valid whole number (0 or greater).')
+    if (
+      !Number.isFinite(stock) ||
+      stock < 0 ||
+      (formState.unit === 'piece' && !Number.isInteger(stock))
+    ) {
+      setFormError(
+        formState.unit === 'piece'
+          ? 'Stock for piece items must be a valid whole number (0 or greater).'
+          : 'Stock must be a valid number (0 or greater).'
+      )
       return
     }
 
@@ -151,7 +164,17 @@ export function InventoryPage() {
       return
     }
 
-    const payload = { name, sku, category, price, stock }
+    const payload = {
+      name,
+      sku,
+      category,
+      unit: isWeightBasedRice({ name, sku }) && formState.unit === 'piece' ? 'kg' : formState.unit,
+      price,
+      stock: Math.round(stock * 1000) / 1000,
+      ...(editingProduct?.purchaseCost !== undefined
+        ? { purchaseCost: editingProduct.purchaseCost }
+        : {}),
+    }
 
     if (editingProduct) {
       updateProduct(editingProduct.id, payload)
@@ -168,14 +191,14 @@ export function InventoryPage() {
     setProductToDelete(null)
   }
 
-  const getStockBadge = (stock: number) => {
+  const getStockBadge = (stock: number, unit: ProductUnit = 'piece') => {
     if (stock === 0) {
-      return { className: 'status out-of-stock', label: '0 · Out of stock' }
+      return { className: 'status out-of-stock', label: `0 ${unit} · Out of stock` }
     }
     if (stock < settings.lowStockThreshold) {
-      return { className: 'status pending', label: `${stock} · Low stock` }
+      return { className: 'status pending', label: `${stock} ${unit} · Low stock` }
     }
-    return { className: 'status completed', label: `${stock} · In stock` }
+    return { className: 'status completed', label: `${stock} ${unit} · In stock` }
   }
 
   return (
@@ -284,7 +307,8 @@ export function InventoryPage() {
                 </tr>
               ) : (
                 filteredProducts.map((product) => {
-                  const badge = getStockBadge(product.stock)
+                  const unit = getProductUnit(product)
+                  const badge = getStockBadge(product.stock, unit)
                   return (
                     <tr key={product.id}>
                       <td>
@@ -298,7 +322,16 @@ export function InventoryPage() {
                       </td>
                       <td>{product.category}</td>
                       <td>
-                        <strong>{formatINR(product.price)}</strong>
+                        <strong>
+                          {formatINR(product.price)}
+                          {unit !== 'piece' ? ` / ${unit}` : ''}
+                        </strong>
+                        {product.purchaseCost !== undefined && (
+                          <div className="cost-subline">
+                            Cost: {formatINR(product.purchaseCost)}
+                            {unit !== 'piece' ? ` / ${unit}` : ''}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <span className={badge.className}>{badge.label}</span>
@@ -351,9 +384,18 @@ export function InventoryPage() {
               className="form-input"
               placeholder="e.g. Classic Cotton Hoodie"
               value={formState.name}
-              onChange={(e) =>
-                setFormState((prev) => ({ ...prev, name: e.target.value }))
-              }
+              onChange={(e) => {
+                const nextName = e.target.value
+                setFormState((prev) => ({
+                  ...prev,
+                  name: nextName,
+                  unit:
+                    !editingProduct &&
+                    isWeightBasedRice({ name: nextName, sku: prev.sku })
+                      ? 'kg'
+                      : prev.unit,
+                }))
+              }}
               required
             />
           </div>
@@ -395,7 +437,7 @@ export function InventoryPage() {
 
           <div className="form-row">
             <div className="form-field">
-              <label htmlFor="product-price">Price (₹)</label>
+              <label htmlFor="product-price">Selling Price (₹)</label>
               <input
                 id="product-price"
                 type="number"
@@ -412,12 +454,12 @@ export function InventoryPage() {
             </div>
 
             <div className="form-field">
-              <label htmlFor="product-stock">Stock Quantity</label>
+              <label htmlFor="product-stock">Stock Quantity ({formState.unit})</label>
               <input
                 id="product-stock"
                 type="number"
                 min="0"
-                step="1"
+                step={formState.unit === 'piece' ? '1' : '0.01'}
                 className="form-input"
                 placeholder="50"
                 value={formState.stock}
@@ -427,6 +469,27 @@ export function InventoryPage() {
                 required
               />
             </div>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="product-unit">Unit</label>
+            <select
+              id="product-unit"
+              className="form-select full-width"
+              value={formState.unit}
+              onChange={(e) =>
+                setFormState((prev) => ({
+                  ...prev,
+                  unit: e.target.value as ProductUnit,
+                }))
+              }
+            >
+              {UNITS.map((unit) => (
+                <option key={unit} value={unit}>
+                  {unit}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="modal-footer">
