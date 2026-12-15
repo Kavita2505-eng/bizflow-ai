@@ -1828,6 +1828,21 @@ td {
   margin-top: 3px;
 }
 
+.api-status-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.loading-panel {
+  text-align: center;
+  padding: 40px 24px;
+  color: #6d7288;
+  font-size: 13px;
+}
+
 /* RESPONSIVE DESIGN */
 
 @media (max-width: 1100px) {

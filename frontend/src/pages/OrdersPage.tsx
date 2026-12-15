@@ -18,6 +18,7 @@ export function OrdersPage() {
   const [quantity, setQuantity] = useState('1')
   const [status, setStatus] = useState<OrderStatus>('Pending')
   const [formError, setFormError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const filteredOrders = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
@@ -49,7 +50,7 @@ export function OrdersPage() {
     setIsModalOpen(true)
   }
 
-  const handleCreateOrder = (event: FormEvent<HTMLFormElement>) => {
+  const handleCreateOrder = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const trimmedCustomer = customerName.trim()
     const qty = Number(quantity)
@@ -71,16 +72,25 @@ export function OrdersPage() {
     const unitPrice = matchedProduct?.price ?? 1499
     const today = new Date().toISOString().slice(0, 10)
 
-    addOrder({
-      customer: trimmedCustomer,
-      product: selectedProduct,
-      quantity: qty,
-      amount: unitPrice * qty,
-      status,
-      date: today,
-    })
-
-    setIsModalOpen(false)
+    setIsSubmitting(true)
+    setFormError(null)
+    try {
+      await addOrder({
+        customer: trimmedCustomer,
+        product: selectedProduct,
+        quantity: qty,
+        amount: unitPrice * qty,
+        status,
+        date: today,
+      })
+      setIsModalOpen(false)
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Unable to create order.'
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -186,9 +196,12 @@ export function OrdersPage() {
                       <select
                         className={`status-select ${order.status.toLowerCase()}`}
                         value={order.status}
-                        onChange={(e) =>
-                          updateOrderStatus(order.id, e.target.value as OrderStatus)
-                        }
+                        onChange={(e) => {
+                          void updateOrderStatus(
+                            order.id,
+                            e.target.value as OrderStatus
+                          )
+                        }}
                         aria-label={`Change status for ${order.id}`}
                       >
                         <option value="Completed">Completed</option>
@@ -200,7 +213,9 @@ export function OrdersPage() {
                       <button
                         type="button"
                         className="action-btn delete-btn"
-                        onClick={() => deleteOrder(order.id)}
+                        onClick={() => {
+                          void deleteOrder(order.id)
+                        }}
                       >
                         Remove
                       </button>
@@ -294,8 +309,8 @@ export function OrdersPage() {
             >
               Cancel
             </button>
-            <button type="submit" className="primary-btn">
-              Create Order
+            <button type="submit" className="primary-btn" disabled={isSubmitting}>
+              {isSubmitting ? 'Creating...' : 'Create Order'}
             </button>
           </div>
         </form>

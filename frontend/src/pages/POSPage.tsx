@@ -27,6 +27,7 @@ export function POSPage() {
 
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
   const [lastCompletedSale, setLastCompletedSale] = useState<Sale | null>(null)
+  const [isSubmittingSale, setIsSubmittingSale] = useState(false)
 
   const categories = useMemo(() => {
     const set = new Set<string>(['All'])
@@ -187,7 +188,7 @@ export function POSPage() {
     }
   }
 
-  const handleCompleteSale = () => {
+  const handleCompleteSale = async () => {
     setCheckoutError(null)
 
     if (cartDetails.length === 0) {
@@ -216,26 +217,31 @@ export function POSPage() {
       return
     }
 
-    const result = completeSale({
-      items: cartDetails.map((item) => ({
-        productId: item.product.id,
-        quantity: item.quantity,
-      })),
-      paymentMethod,
-      paymentReference: paymentReference.trim() || undefined,
-      customerName: customerName.trim() || 'Walk-in Customer',
-    })
+    setIsSubmittingSale(true)
+    try {
+      const result = await completeSale({
+        items: cartDetails.map((item) => ({
+          productId: item.product.id,
+          quantity: item.quantity,
+        })),
+        paymentMethod,
+        paymentReference: paymentReference.trim() || undefined,
+        customerName: customerName.trim() || 'Walk-in Customer',
+      })
 
-    if (!result.ok) {
-      setCheckoutError(result.error)
-      return
+      if (!result.ok) {
+        setCheckoutError(result.error)
+        return
+      }
+
+      setLastCompletedSale(result.sale)
+      setCart([])
+      setCashTendered('')
+      setPaymentReference('')
+      setExternalPaymentConfirmed(false)
+    } finally {
+      setIsSubmittingSale(false)
     }
-
-    setLastCompletedSale(result.sale)
-    setCart([])
-    setCashTendered('')
-    setPaymentReference('')
-    setExternalPaymentConfirmed(false)
   }
 
   return (
@@ -275,7 +281,7 @@ export function POSPage() {
       ) : (
         <>
           <div className="local-storage-banner">
-            <strong>Local Mode:</strong> Cart checkouts update inventory and save POS sales locally in browser <code>localStorage</code>. No backend API or live payment gateway is connected.
+            <strong>Connected to PostgreSQL API:</strong> POS checkouts deduct inventory and save sales in Supabase PostgreSQL. Note: UPI and Card payments are recorded manually as unverified until a live payment gateway is integrated.
           </div>
 
           {lastCompletedSale && (
@@ -628,12 +634,14 @@ export function POSPage() {
               <button
                 type="button"
                 className="primary-btn pos-checkout-btn"
-                disabled={cartDetails.length === 0}
+                disabled={cartDetails.length === 0 || isSubmittingSale}
                 onClick={handleCompleteSale}
               >
-                {paymentMethod === 'Cash'
-                  ? `Complete Cash Sale · ${formatINR(totalAmount)}`
-                  : `Record ${paymentMethod} Sale (Unverified) · ${formatINR(totalAmount)}`}
+                {isSubmittingSale
+                  ? 'Processing Sale...'
+                  : paymentMethod === 'Cash'
+                    ? `Complete Cash Sale · ${formatINR(totalAmount)}`
+                    : `Record ${paymentMethod} Sale (Unverified) · ${formatINR(totalAmount)}`}
               </button>
             </article>
           </section>

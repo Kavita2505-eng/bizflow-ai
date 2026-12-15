@@ -44,7 +44,7 @@ export function SalesHistorySection() {
   return (
     <>
       <div className="local-storage-banner">
-        <strong>Temporary Local Storage:</strong> POS transactions and inventory deductions are stored locally in your browser (<code>localStorage</code>). No backend server or live payment gateway is connected.
+        <strong>Connected to PostgreSQL API:</strong> POS transactions and inventory deductions are stored in Supabase PostgreSQL. UPI and Card payments remain recorded as unverified until a live payment gateway is connected.
       </div>
 
       <section className="stats-grid">

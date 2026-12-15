@@ -65,6 +65,8 @@ export function PurchasesPage() {
   const [poStatusFilter, setPoStatusFilter] = useState<'All' | PurchaseOrderStatus>('All')
   const [supplierSearch, setSupplierSearch] = useState('')
   const [bannerMessage, setBannerMessage] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Supplier Modal
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false)
@@ -211,7 +213,7 @@ export function PurchasesPage() {
     setIsSupplierModalOpen(true)
   }
 
-  const handleSaveSupplier = (event: FormEvent<HTMLFormElement>) => {
+  const handleSaveSupplier = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const name = supplierForm.name.trim()
     const phone = supplierForm.phone.trim()
@@ -224,15 +226,25 @@ export function PurchasesPage() {
     }
 
     const payload = { name, phone, email, address }
-    if (editingSupplier) {
-      updateSupplier(editingSupplier.id, payload)
-      showNotice(`Updated supplier "${name}".`)
-    } else {
-      const created = addSupplier(payload)
-      setPoSupplierId(created.id)
-      showNotice(`Added supplier "${name}".`)
+    setIsSubmitting(true)
+    setSupplierError(null)
+    try {
+      if (editingSupplier) {
+        await updateSupplier(editingSupplier.id, payload)
+        showNotice(`Updated supplier "${name}".`)
+      } else {
+        const created = await addSupplier(payload)
+        setPoSupplierId(created.id)
+        showNotice(`Added supplier "${name}".`)
+      }
+      setIsSupplierModalOpen(false)
+    } catch (err) {
+      setSupplierError(
+        err instanceof Error ? err.message : 'Unable to save supplier.'
+      )
+    } finally {
+      setIsSubmitting(false)
     }
-    setIsSupplierModalOpen(false)
   }
 
   // Create PO Handlers
@@ -305,7 +317,7 @@ export function PurchasesPage() {
     )
   }
 
-  const handleCreatePOSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleCreatePOSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setPoError(null)
 
@@ -325,24 +337,29 @@ export function PurchasesPage() {
       purchasePrice: Number(line.purchasePrice),
     }))
 
-    const result = createPurchaseOrder({
-      supplierId: poSupplierId,
-      status: poStatus,
-      paymentStatus: poPaymentStatus,
-      notes: poNotes.trim() || undefined,
-      items: parsedItems,
-    })
+    setIsSubmitting(true)
+    try {
+      const result = await createPurchaseOrder({
+        supplierId: poSupplierId,
+        status: poStatus,
+        paymentStatus: poPaymentStatus,
+        notes: poNotes.trim() || undefined,
+        items: parsedItems,
+      })
 
-    if (!result.ok) {
-      setPoError(result.error)
-      return
+      if (!result.ok) {
+        setPoError(result.error)
+        return
+      }
+
+      setIsCreatePOOpen(false)
+      setActiveTab('orders')
+      showNotice(
+        `Created ${result.purchaseOrder.id} (${result.purchaseOrder.status}) for ${result.purchaseOrder.supplierName}. Inventory stock was not changed yet.`
+      )
+    } finally {
+      setIsSubmitting(false)
     }
-
-    setIsCreatePOOpen(false)
-    setActiveTab('orders')
-    showNotice(
-      `Created ${result.purchaseOrder.id} (${result.purchaseOrder.status}) for ${result.purchaseOrder.supplierName}. Inventory stock was not changed yet.`
-    )
   }
 
   // Receive Goods Handlers
@@ -358,7 +375,7 @@ export function PurchasesPage() {
     setReceiveError(null)
   }
 
-  const handleConfirmReceive = (event: FormEvent<HTMLFormElement>) => {
+  const handleConfirmReceive = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!receivingPO) return
     setReceiveError(null)
@@ -368,28 +385,46 @@ export function PurchasesPage() {
       receiveQty: Number(receiveQuantities[item.productId] ?? '0'),
     }))
 
-    const result = receivePurchaseGoods({
-      purchaseOrderId: receivingPO.id,
-      receiptToken: receiveToken,
-      quantities,
-    })
+    setIsSubmitting(true)
+    try {
+      const result = await receivePurchaseGoods({
+        purchaseOrderId: receivingPO.id,
+        receiptToken: receiveToken,
+        quantities,
+      })
 
-    if (!result.ok) {
-      setReceiveError(result.error)
-      return
+      if (!result.ok) {
+        setReceiveError(result.error)
+        return
+      }
+
+      setReceivingPO(null)
+      showNotice(
+        `Received ${result.receivedUnits} unit(s) on ${result.purchaseOrder.id} — status is now "${result.purchaseOrder.status}". Inventory stock and product purchase costs updated (selling prices unchanged).`
+      )
+    } finally {
+      setIsSubmitting(false)
     }
-
-    setReceivingPO(null)
-    showNotice(
-      `Received ${result.receivedUnits} unit(s) on ${result.purchaseOrder.id} — status is now "${result.purchaseOrder.status}". Inventory stock and product purchase costs updated (selling prices unchanged).`
-    )
   }
 
   return (
     <>
       <div className="local-storage-banner">
-        <strong>Local Storage Only:</strong> Suppliers, purchase orders, receiving records, and payment statuses are stored locally in your browser (<code>localStorage</code>). No real supplier messaging, ERP integration, or payment gateway is connected.
+        <strong>Connected to PostgreSQL API:</strong> Suppliers, purchase orders, receiving records, and payment statuses are saved in Supabase PostgreSQL. No automated supplier messaging or live payment gateway is connected.
       </div>
+
+      {actionError && (
+        <div className="form-error api-status-banner" role="alert">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => setActionError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {bannerMessage && (
         <section className="panel sale-success-banner" role="status">
@@ -586,12 +621,19 @@ export function PurchasesPage() {
                           <select
                             className="form-select po-payment-select"
                             value={po.paymentStatus}
-                            onChange={(e) =>
-                              updatePurchasePaymentStatus(
+                            onChange={(e) => {
+                              setActionError(null)
+                              void updatePurchasePaymentStatus(
                                 po.id,
                                 e.target.value as PurchasePaymentStatus
+                              ).catch((err: unknown) =>
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to update payment status.'
+                                )
                               )
-                            }
+                            }}
                             aria-label={`Payment status for ${po.id}`}
                           >
                             <option value="Unpaid">Unpaid</option>
@@ -608,10 +650,20 @@ export function PurchasesPage() {
                                 type="button"
                                 className="action-btn edit-btn"
                                 onClick={() => {
-                                  markPurchaseOrdered(po.id)
-                                  showNotice(
-                                    `${po.id} marked as Ordered. Stock will update once goods are received.`
-                                  )
+                                  setActionError(null)
+                                  void markPurchaseOrdered(po.id)
+                                    .then(() =>
+                                      showNotice(
+                                        `${po.id} marked as Ordered. Stock will update once goods are received.`
+                                      )
+                                    )
+                                    .catch((err: unknown) =>
+                                      setActionError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Unable to mark order.'
+                                      )
+                                    )
                                 }}
                               >
                                 Mark Ordered
@@ -637,7 +689,17 @@ export function PurchasesPage() {
                               <button
                                 type="button"
                                 className="action-btn delete-btn"
-                                onClick={() => deletePurchaseOrder(po.id)}
+                                onClick={() => {
+                                  setActionError(null)
+                                  void deletePurchaseOrder(po.id).catch(
+                                    (err: unknown) =>
+                                      setActionError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Unable to delete purchase order.'
+                                      )
+                                  )
+                                }}
                               >
                                 Delete
                               </button>
@@ -833,7 +895,16 @@ export function PurchasesPage() {
                           <button
                             type="button"
                             className="action-btn delete-btn"
-                            onClick={() => deleteSupplier(sup.id)}
+                            onClick={() => {
+                              setActionError(null)
+                              void deleteSupplier(sup.id).catch((err: unknown) =>
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Unable to delete supplier.'
+                                )
+                              )
+                            }}
                           >
                             Delete
                           </button>
@@ -937,8 +1008,12 @@ export function PurchasesPage() {
             >
               Cancel
             </button>
-            <button type="submit" className="primary-btn">
-              {editingSupplier ? 'Save Supplier' : 'Add Supplier'}
+            <button type="submit" className="primary-btn" disabled={isSubmitting}>
+              {isSubmitting
+                ? 'Saving...'
+                : editingSupplier
+                  ? 'Save Supplier'
+                  : 'Add Supplier'}
             </button>
           </div>
         </form>
@@ -1167,8 +1242,12 @@ export function PurchasesPage() {
             >
               Cancel
             </button>
-            <button type="submit" className="primary-btn">
-              {poStatus === 'Draft' ? 'Save Draft PO' : 'Create Purchase Order'}
+            <button type="submit" className="primary-btn" disabled={isSubmitting}>
+              {isSubmitting
+                ? 'Creating...'
+                : poStatus === 'Draft'
+                  ? 'Save Draft PO'
+                  : 'Create Purchase Order'}
             </button>
           </div>
         </form>
@@ -1264,8 +1343,8 @@ export function PurchasesPage() {
               >
                 Cancel
               </button>
-              <button type="submit" className="primary-btn">
-                Confirm Goods Receipt
+              <button type="submit" className="primary-btn" disabled={isSubmitting}>
+                {isSubmitting ? 'Confirming...' : 'Confirm Goods Receipt'}
               </button>
             </div>
           </form>

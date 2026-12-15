@@ -27,34 +27,39 @@ export interface BizFlowContextValue {
   customers: Customer[]
   employees: Employee[]
   settings: BusinessSettings
-  addProduct: (product: Omit<Product, 'id'>) => Product
-  updateProduct: (id: string, updates: Omit<Product, 'id'>) => void
-  deleteProduct: (id: string) => void
-  completeSale: (input: CompleteSaleInput) => CompleteSaleResult
-  addSupplier: (supplier: Omit<Supplier, 'id'>) => Supplier
-  updateSupplier: (id: string, updates: Omit<Supplier, 'id'>) => void
-  deleteSupplier: (id: string) => void
+  isLoading: boolean
+  loadError: string | null
+  reloadData: () => Promise<void>
+  addProduct: (product: Omit<Product, 'id'>) => Promise<Product>
+  updateProduct: (id: string, updates: Omit<Product, 'id'>) => Promise<Product>
+  deleteProduct: (id: string) => Promise<void>
+  completeSale: (input: CompleteSaleInput) => Promise<CompleteSaleResult>
+  addSupplier: (supplier: Omit<Supplier, 'id'>) => Promise<Supplier>
+  updateSupplier: (id: string, updates: Omit<Supplier, 'id'>) => Promise<Supplier>
+  deleteSupplier: (id: string) => Promise<void>
   createPurchaseOrder: (
     input: CreatePurchaseOrderInput
-  ) => CreatePurchaseOrderResult
-  markPurchaseOrdered: (id: string) => void
+  ) => Promise<CreatePurchaseOrderResult>
+  markPurchaseOrdered: (id: string) => Promise<void>
   updatePurchasePaymentStatus: (
     id: string,
     paymentStatus: PurchasePaymentStatus
-  ) => void
-  deletePurchaseOrder: (id: string) => void
-  receivePurchaseGoods: (input: ReceiveGoodsInput) => ReceiveGoodsResult
-  addOrder: (order: Omit<Order, 'id'>) => Order
-  updateOrderStatus: (id: string, status: OrderStatus) => void
-  deleteOrder: (id: string) => void
-  addCustomer: (customer: Omit<Customer, 'id'>) => Customer
-  updateCustomer: (id: string, updates: Omit<Customer, 'id'>) => void
-  deleteCustomer: (id: string) => void
-  addEmployee: (employee: Omit<Employee, 'id'>) => Employee
-  updateEmployee: (id: string, updates: Omit<Employee, 'id'>) => void
-  deleteEmployee: (id: string) => void
-  updateSettings: (updates: Partial<BusinessSettings>) => void
-  resetDemoData: () => void
+  ) => Promise<void>
+  deletePurchaseOrder: (id: string) => Promise<void>
+  receivePurchaseGoods: (
+    input: ReceiveGoodsInput
+  ) => Promise<ReceiveGoodsResult>
+  addOrder: (order: Omit<Order, 'id'>) => Promise<Order>
+  updateOrderStatus: (id: string, status: OrderStatus) => Promise<void>
+  deleteOrder: (id: string) => Promise<void>
+  addCustomer: (customer: Omit<Customer, 'id'>) => Promise<Customer>
+  updateCustomer: (id: string, updates: Omit<Customer, 'id'>) => Promise<Customer>
+  deleteCustomer: (id: string) => Promise<void>
+  addEmployee: (employee: Omit<Employee, 'id'>) => Promise<Employee>
+  updateEmployee: (id: string, updates: Omit<Employee, 'id'>) => Promise<Employee>
+  deleteEmployee: (id: string) => Promise<void>
+  updateSettings: (updates: Partial<BusinessSettings>) => Promise<void>
+  resetDemoData: () => Promise<void>
 }
 
 export const BizFlowContext = createContext<BizFlowContextValue | undefined>(

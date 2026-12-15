@@ -32,6 +32,7 @@ export function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
   const [formState, setFormState] = useState<CustomerFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const filteredCustomers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
@@ -75,7 +76,7 @@ export function CustomersPage() {
     setIsModalOpen(true)
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const name = formState.name.trim()
     const email = formState.email.trim()
@@ -101,12 +102,22 @@ export function CustomersPage() {
       totalSpent,
     }
 
-    if (editingCustomer) {
-      updateCustomer(editingCustomer.id, payload)
-    } else {
-      addCustomer(payload)
+    setIsSubmitting(true)
+    setFormError(null)
+    try {
+      if (editingCustomer) {
+        await updateCustomer(editingCustomer.id, payload)
+      } else {
+        await addCustomer(payload)
+      }
+      setIsModalOpen(false)
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Unable to save customer.'
+      )
+    } finally {
+      setIsSubmitting(false)
     }
-    setIsModalOpen(false)
   }
 
   return (
@@ -233,7 +244,9 @@ export function CustomersPage() {
                         <button
                           type="button"
                           className="action-btn delete-btn"
-                          onClick={() => deleteCustomer(customer.id)}
+                          onClick={() => {
+                            void deleteCustomer(customer.id)
+                          }}
                         >
                           Delete
                         </button>
@@ -354,8 +367,12 @@ export function CustomersPage() {
             >
               Cancel
             </button>
-            <button type="submit" className="primary-btn">
-              {editingCustomer ? 'Save Changes' : 'Add Customer'}
+            <button type="submit" className="primary-btn" disabled={isSubmitting}>
+              {isSubmitting
+                ? 'Saving...'
+                : editingCustomer
+                  ? 'Save Changes'
+                  : 'Add Customer'}
             </button>
           </div>
         </form>

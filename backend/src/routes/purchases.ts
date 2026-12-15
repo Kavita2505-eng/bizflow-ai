@@ -1,0 +1,476 @@
+import { Router } from 'express'
+import {
+  ProductUnit,
+  PurchaseOrderStatus,
+  PurchasePaymentStatus,
+} from '@prisma/client'
+import { asyncHandler, HttpError } from '../lib/httpError.js'
+import { prisma } from '../lib/prisma.js'
+import {
+  roundMoney,
+  roundQty,
+  serializePurchaseOrder,
+} from '../lib/serializers.js'
+
+export const purchasesRouter = Router()
+
+const VALID_UNITS = new Set<string>(['piece', 'kg', 'litre'])
+
+function mapPaymentStatusInput(value: unknown): PurchasePaymentStatus {
+  if (value === 'Partial') return PurchasePaymentStatus.Partial
+  if (value === 'Paid (Recorded Locally)' || value === 'PaidRecordedLocally') {
+    return PurchasePaymentStatus.PaidRecordedLocally
+  }
+  return PurchasePaymentStatus.Unpaid
+}
+
+async function findPOByIdOrCode(rawId: string) {
+  const decoded = decodeURIComponent(rawId)
+  return prisma.purchaseOrder.findFirst({
+    where: {
+      OR: [{ id: decoded }, { poCode: decoded }],
+    },
+    include: { items: true, receipts: true },
+  })
+}
+
+purchasesRouter.get(
+  '/',
+  asyncHandler(async (_req, res) => {
+    const rows = await prisma.purchaseOrder.findMany({
+      include: { items: true, receipts: true },
+      orderBy: { createdAt: 'desc' },
+    })
+    res.json(rows.map(serializePurchaseOrder))
+  })
+)
+
+purchasesRouter.post(
+  '/',
+  asyncHandler(async (req, res) => {
+    const body = (req.body ?? {}) as {
+      supplierId?: unknown
+      status?: unknown
+      paymentStatus?: unknown
+      notes?: unknown
+      items?: Array<{
+        productId?: unknown
+        unit?: unknown
+        orderedQty?: unknown
+        purchasePrice?: unknown
+      }>
+    }
+
+    const supplierId =
+      typeof body.supplierId === 'string' ? body.supplierId.trim() : ''
+    if (!supplierId) {
+      throw new HttpError(400, 'Please select a valid supplier.')
+    }
+
+    const supplier = await prisma.supplier.findUnique({
+      where: { id: supplierId },
+    })
+    if (!supplier) {
+      throw new HttpError(404, 'Selected supplier was not found.')
+    }
+
+    const rawItems = Array.isArray(body.items) ? body.items : []
+    if (rawItems.length === 0) {
+      throw new HttpError(
+        400,
+        'Add at least one inventory product to the purchase order.'
+      )
+    }
+
+    const initialStatus =
+      body.status === 'Draft'
+        ? PurchaseOrderStatus.Draft
+        : PurchaseOrderStatus.Ordered
+    const paymentStatus = mapPaymentStatusInput(body.paymentStatus)
+    const notes =
+      typeof body.notes === 'string' && body.notes.trim()
+        ? body.notes.trim()
+        : null
+
+    const productIds = rawItems
+      .map((i) => (typeof i.productId === 'string' ? i.productId.trim() : ''))
+      .filter(Boolean)
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds } },
+    })
+    const productMap = new Map(products.map((p) => [p.id, p]))
+
+    const mergedItems = new Map<
+      string,
+      {
+        productId: string
+        productName: string
+        sku: string
+        unit: ProductUnit
+        orderedQty: number
+        receivedQty: number
+        purchasePrice: number
+        lineTotal: number
+      }
+    >()
+
+    for (const line of rawItems) {
+      const productId =
+        typeof line.productId === 'string' ? line.productId.trim() : ''
+      const product = productMap.get(productId)
+      if (!product) {
+        throw new HttpError(
+          404,
+          'One or more selected products no longer exist in inventory.'
+        )
+      }
+
+      const unitStr = typeof line.unit === 'string' ? line.unit : product.unit
+      if (!VALID_UNITS.has(unitStr)) {
+        throw new HttpError(400, `Unsupported unit "${unitStr}".`)
+      }
+      const unit = unitStr as ProductUnit
+
+      const orderedQty = Number(line.orderedQty)
+      const purchasePrice = Number(line.purchasePrice)
+
+      if (
+        !Number.isFinite(orderedQty) ||
+        orderedQty <= 0 ||
+        (unit === ProductUnit.piece && !Number.isInteger(orderedQty))
+      ) {
+        throw new HttpError(
+          400,
+          `Ordered quantity for "${product.name}" (${unit}) must be valid and greater than 0.`
+        )
+      }
+      if (!Number.isFinite(purchasePrice) || purchasePrice < 0) {
+        throw new HttpError(
+          400,
+          `Purchase price for "${product.name}" must be 0 or greater.`
+        )
+      }
+
+      const existing = mergedItems.get(product.id)
+      const cleanPrice = roundMoney(purchasePrice)
+      if (existing) {
+        const combinedQty = roundQty(existing.orderedQty + orderedQty)
+        mergedItems.set(product.id, {
+          ...existing,
+          orderedQty: combinedQty,
+          purchasePrice: cleanPrice,
+          unit,
+          lineTotal: roundMoney(combinedQty * cleanPrice),
+        })
+      } else {
+        const cleanQty = roundQty(orderedQty)
+        mergedItems.set(product.id, {
+          productId: product.id,
+          productName: product.name,
+          sku: product.sku,
+          unit,
+          orderedQty: cleanQty,
+          receivedQty: 0,
+          purchasePrice: cleanPrice,
+          lineTotal: roundMoney(cleanQty * cleanPrice),
+        })
+      }
+    }
+
+    const poItems = Array.from(mergedItems.values())
+    const totalCost = roundMoney(
+      poItems.reduce((sum, item) => sum + item.lineTotal, 0)
+    )
+
+    const existingPOs = await prisma.purchaseOrder.findMany({
+      select: { poCode: true },
+    })
+    const existingNums = existingPOs
+      .map((po) => Number(po.poCode.replace('#PO-', '')))
+      .filter((n) => Number.isFinite(n))
+    const nextNum =
+      existingNums.length > 0 ? Math.max(...existingNums) + 1 : 2001
+    const poCode = `#PO-${nextNum}`
+
+    // Creating a Draft or Ordered PO does NOT increase inventory stock.
+    const created = await prisma.purchaseOrder.create({
+      data: {
+        poCode,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        supplierPhone: supplier.phone,
+        supplierEmail: supplier.email,
+        supplierAddress: supplier.address,
+        totalCost,
+        status: initialStatus,
+        paymentStatus,
+        notes,
+        items: {
+          create: poItems,
+        },
+      },
+      include: { items: true, receipts: true },
+    })
+
+    res.status(201).json(serializePurchaseOrder(created))
+  })
+)
+
+purchasesRouter.patch(
+  '/:id/order',
+  asyncHandler(async (req, res) => {
+    const existing = await findPOByIdOrCode(String(req.params.id))
+    if (!existing) {
+      throw new HttpError(404, 'Purchase order not found.')
+    }
+    if (existing.status !== PurchaseOrderStatus.Draft) {
+      throw new HttpError(
+        400,
+        `Only Draft purchase orders can be marked as Ordered.`
+      )
+    }
+
+    const updated = await prisma.purchaseOrder.update({
+      where: { id: existing.id },
+      data: { status: PurchaseOrderStatus.Ordered },
+      include: { items: true, receipts: true },
+    })
+    res.json(serializePurchaseOrder(updated))
+  })
+)
+
+purchasesRouter.patch(
+  '/:id/payment-status',
+  asyncHandler(async (req, res) => {
+    const existing = await findPOByIdOrCode(String(req.params.id))
+    if (!existing) {
+      throw new HttpError(404, 'Purchase order not found.')
+    }
+    const paymentStatus = mapPaymentStatusInput(
+      (req.body as Record<string, unknown> | undefined)?.paymentStatus
+    )
+    const updated = await prisma.purchaseOrder.update({
+      where: { id: existing.id },
+      data: { paymentStatus },
+      include: { items: true, receipts: true },
+    })
+    res.json(serializePurchaseOrder(updated))
+  })
+)
+
+purchasesRouter.delete(
+  '/:id',
+  asyncHandler(async (req, res) => {
+    const existing = await findPOByIdOrCode(String(req.params.id))
+    if (!existing) {
+      throw new HttpError(404, 'Purchase order not found.')
+    }
+    if (existing.status !== PurchaseOrderStatus.Draft) {
+      throw new HttpError(
+        400,
+        'Only Draft purchase orders can be deleted.'
+      )
+    }
+    await prisma.purchaseOrder.delete({ where: { id: existing.id } })
+    res.status(204).send()
+  })
+)
+
+purchasesRouter.post(
+  '/:id/receive',
+  asyncHandler(async (req, res) => {
+    const rawId = decodeURIComponent(String(req.params.id))
+    const body = (req.body ?? {}) as {
+      receiptToken?: unknown
+      quantities?: Array<{ productId?: unknown; receiveQty?: unknown }>
+    }
+
+    const receiptToken =
+      typeof body.receiptToken === 'string' && body.receiptToken.trim()
+        ? body.receiptToken.trim()
+        : ''
+    if (!receiptToken) {
+      throw new HttpError(400, 'A unique receiptToken is required.')
+    }
+
+    const rawQuantities = Array.isArray(body.quantities) ? body.quantities : []
+    const receiveByProduct = new Map<string, number>()
+    for (const entry of rawQuantities) {
+      const productId =
+        typeof entry.productId === 'string' ? entry.productId.trim() : ''
+      const qty = Number(entry.receiveQty)
+      if (!productId || !Number.isFinite(qty) || qty < 0) {
+        throw new HttpError(
+          400,
+          'Received quantities must be non-negative numbers.'
+        )
+      }
+      receiveByProduct.set(
+        productId,
+        roundQty((receiveByProduct.get(productId) ?? 0) + qty)
+      )
+    }
+
+    const po = await prisma.purchaseOrder.findFirst({
+      where: { OR: [{ id: rawId }, { poCode: rawId }] },
+      include: { items: true, receipts: true },
+    })
+
+    if (!po) {
+      throw new HttpError(404, 'Purchase order not found.')
+    }
+    if (po.status === PurchaseOrderStatus.Draft) {
+      throw new HttpError(
+        400,
+        `Purchase order ${po.poCode} is still a Draft. Mark it as Ordered before receiving goods.`
+      )
+    }
+    if (po.status === PurchaseOrderStatus.Received) {
+      throw new HttpError(
+        409,
+        `Purchase order ${po.poCode} is already marked as Received. Duplicate stock addition is blocked.`
+      )
+    }
+
+    const duplicateReceipt = po.receipts.some(
+      (r) => r.receiptToken === receiptToken
+    )
+    if (duplicateReceipt) {
+      throw new HttpError(
+        409,
+        `Duplicate receipt submission detected for ${po.poCode}. Stock was not added again.`
+      )
+    }
+
+    let totalReceivingNow = 0
+    const updatedFlags: boolean[] = []
+    const itemUpdates: Array<{
+      itemId: string
+      productId: string
+      alreadyReceived: number
+      receiveNow: number
+      nextReceived: number
+      purchasePrice: number
+    }> = []
+
+    for (const item of po.items) {
+      const receiveNow = receiveByProduct.get(item.productId) ?? 0
+      if (
+        item.unit === ProductUnit.piece &&
+        !Number.isInteger(receiveNow)
+      ) {
+        throw new HttpError(
+          400,
+          `Received quantity for "${item.productName}" (piece) must be a whole number.`
+        )
+      }
+
+      const ordered = Number(item.orderedQty)
+      const alreadyReceived = Number(item.receivedQty)
+      const remaining = roundQty(ordered - alreadyReceived)
+
+      if (receiveNow > remaining) {
+        throw new HttpError(
+          409,
+          `Cannot receive ${receiveNow} ${item.unit} of "${item.productName}" — only ${remaining} remaining on ${po.poCode}.`
+        )
+      }
+
+      const nextReceived = roundQty(alreadyReceived + receiveNow)
+      updatedFlags.push(nextReceived >= ordered)
+
+      if (receiveNow > 0) {
+        totalReceivingNow = roundQty(totalReceivingNow + receiveNow)
+        itemUpdates.push({
+          itemId: item.id,
+          productId: item.productId,
+          alreadyReceived,
+          receiveNow,
+          nextReceived,
+          purchasePrice: Number(item.purchasePrice),
+        })
+      }
+    }
+
+    if (totalReceivingNow <= 0) {
+      throw new HttpError(
+        400,
+        'Enter a positive quantity to receive before confirming.'
+      )
+    }
+
+    const allFullyReceived = updatedFlags.every(Boolean)
+    const nextStatus = allFullyReceived
+      ? PurchaseOrderStatus.Received
+      : PurchaseOrderStatus.PartiallyReceived
+
+    try {
+      const txResults = await prisma.$transaction([
+        prisma.purchaseReceipt.create({
+          data: {
+            purchaseOrderId: po.id,
+            receiptToken,
+          },
+        }),
+        ...itemUpdates.map((u) =>
+          prisma.purchaseOrderItem.update({
+            where: {
+              id: u.itemId,
+              receivedQty: u.alreadyReceived,
+            },
+            data: { receivedQty: u.nextReceived },
+          })
+        ),
+        // Increment stock and update purchaseCost ONLY; never overwrite selling price
+        ...itemUpdates.map((u) =>
+          prisma.product.update({
+            where: { id: u.productId },
+            data: {
+              stock: { increment: u.receiveNow },
+              purchaseCost: u.purchasePrice,
+            },
+          })
+        ),
+        prisma.purchaseOrder.update({
+          where: {
+            id: po.id,
+            status: {
+              in: [
+                PurchaseOrderStatus.Ordered,
+                PurchaseOrderStatus.PartiallyReceived,
+              ],
+            },
+          },
+          data: { status: nextStatus },
+          include: { items: true, receipts: true },
+        }),
+      ])
+
+      const updatedPO = txResults[txResults.length - 1] as Awaited<
+        ReturnType<typeof prisma.purchaseOrder.update<{
+          where: { id: string }
+          data: { status: PurchaseOrderStatus }
+          include: { items: true; receipts: true }
+        }>>
+      >
+
+      res.status(200).json({
+        purchaseOrder: serializePurchaseOrder(updatedPO),
+        receivedUnits: totalReceivingNow,
+      })
+    } catch (err) {
+      if (
+        err &&
+        typeof err === 'object' &&
+        'code' in err &&
+        (err.code === 'P2002' || err.code === 'P2025')
+      ) {
+        throw new HttpError(
+          409,
+          `Duplicate or concurrent receipt detected for ${po.poCode}. Please refresh and try again.`
+        )
+      }
+      throw err
+    }
+  })
+)

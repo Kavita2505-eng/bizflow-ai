@@ -45,8 +45,10 @@ export function InventoryPage() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [formState, setFormState] = useState<ProductFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const [productToDelete, setProductToDelete] = useState<Product | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>(CATEGORIES)
@@ -120,7 +122,7 @@ export function InventoryPage() {
     setFormError(null)
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
 
     const name = formState.name.trim()
@@ -176,19 +178,38 @@ export function InventoryPage() {
         : {}),
     }
 
-    if (editingProduct) {
-      updateProduct(editingProduct.id, payload)
-    } else {
-      addProduct(payload)
+    setIsSubmitting(true)
+    setFormError(null)
+    try {
+      if (editingProduct) {
+        await updateProduct(editingProduct.id, payload)
+      } else {
+        await addProduct(payload)
+      }
+      closeFormModal()
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Unable to save product.'
+      )
+    } finally {
+      setIsSubmitting(false)
     }
-
-    closeFormModal()
   }
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (!productToDelete) return
-    deleteProduct(productToDelete.id)
-    setProductToDelete(null)
+    setIsSubmitting(true)
+    setDeleteError(null)
+    try {
+      await deleteProduct(productToDelete.id)
+      setProductToDelete(null)
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Unable to delete product.'
+      )
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   const getStockBadge = (stock: number, unit: ProductUnit = 'piece') => {
@@ -348,7 +369,10 @@ export function InventoryPage() {
                           <button
                             type="button"
                             className="action-btn delete-btn"
-                            onClick={() => setProductToDelete(product)}
+                            onClick={() => {
+                              setDeleteError(null)
+                              setProductToDelete(product)
+                            }}
                           >
                             Delete
                           </button>
@@ -500,8 +524,12 @@ export function InventoryPage() {
             >
               Cancel
             </button>
-            <button type="submit" className="primary-btn">
-              {editingProduct ? 'Save Changes' : 'Add Product'}
+            <button type="submit" className="primary-btn" disabled={isSubmitting}>
+              {isSubmitting
+                ? 'Saving...'
+                : editingProduct
+                  ? 'Save Changes'
+                  : 'Add Product'}
             </button>
           </div>
         </form>
@@ -511,8 +539,12 @@ export function InventoryPage() {
         isOpen={Boolean(productToDelete)}
         title="Delete Product"
         subtitle="This action removes the product from your inventory list."
-        onClose={() => setProductToDelete(null)}
+        onClose={() => {
+          setDeleteError(null)
+          setProductToDelete(null)
+        }}
       >
+        {deleteError && <div className="form-error">{deleteError}</div>}
         <p className="confirm-text">
           Are you sure you want to delete{' '}
           <strong>{productToDelete?.name}</strong> (
@@ -522,16 +554,20 @@ export function InventoryPage() {
           <button
             type="button"
             className="secondary-btn"
-            onClick={() => setProductToDelete(null)}
+            onClick={() => {
+              setDeleteError(null)
+              setProductToDelete(null)
+            }}
           >
             Cancel
           </button>
           <button
             type="button"
             className="danger-btn"
+            disabled={isSubmitting}
             onClick={confirmDelete}
           >
-            Delete Product
+            {isSubmitting ? 'Deleting...' : 'Delete Product'}
           </button>
         </div>
       </Modal>

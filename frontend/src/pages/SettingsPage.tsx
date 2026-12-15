@@ -48,44 +48,77 @@ export function SettingsPage() {
     String(settings.lowStockThreshold)
   )
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
 
   const switchTab = (tab: SettingsTab) => {
     setSearchParams({ tab })
   }
 
   const showToast = (msg: string) => {
+    setErrorMessage(null)
     setSaveMessage(msg)
     setTimeout(() => setSaveMessage(null), 3000)
   }
 
-  const handleProfileSave = (event: FormEvent<HTMLFormElement>) => {
+  const handleProfileSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    updateSettings({
-      businessName: businessName.trim() || 'BizFlow Retail Pvt. Ltd.',
-      adminName: adminName.trim() || 'Business Admin',
-      adminRole: adminRole.trim() || 'Administrator',
-      adminEmail: adminEmail.trim() || 'admin@bizflow.ai',
-    })
-    showToast('Business profile saved!')
+    setIsSaving(true)
+    setErrorMessage(null)
+    try {
+      await updateSettings({
+        businessName: businessName.trim() || 'BizFlow Retail Pvt. Ltd.',
+        adminName: adminName.trim() || 'Business Admin',
+        adminRole: adminRole.trim() || 'Administrator',
+        adminEmail: adminEmail.trim() || 'admin@bizflow.ai',
+      })
+      showToast('Business profile saved!')
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to save profile.'
+      )
+    } finally {
+      setIsSaving(false)
+    }
   }
 
-  const handleAlertsSave = (event: FormEvent<HTMLFormElement>) => {
+  const handleAlertsSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const threshold = Math.max(1, Number(lowStockThreshold) || 10)
-    updateSettings({
-      lowStockThreshold: threshold,
-    })
-    showToast('Alert threshold updated!')
+    setIsSaving(true)
+    setErrorMessage(null)
+    try {
+      await updateSettings({
+        lowStockThreshold: threshold,
+      })
+      showToast('Alert threshold updated!')
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to save preferences.'
+      )
+    } finally {
+      setIsSaving(false)
+    }
   }
 
-  const handleReset = () => {
-    resetDemoData()
-    setBusinessName('BizFlow Retail Pvt. Ltd.')
-    setAdminName('Business Admin')
-    setAdminRole('Administrator')
-    setAdminEmail('admin@bizflow.ai')
-    setLowStockThreshold('10')
-    showToast('Demo data restored to defaults.')
+  const handleReset = async () => {
+    setIsSaving(true)
+    setErrorMessage(null)
+    try {
+      await resetDemoData()
+      setBusinessName('BizFlow Retail Pvt. Ltd.')
+      setAdminName('Business Admin')
+      setAdminRole('Administrator')
+      setAdminEmail('admin@bizflow.ai')
+      setLowStockThreshold('10')
+      showToast('Database demo data restored to defaults.')
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to reset demo data.'
+      )
+    } finally {
+      setIsSaving(false)
+    }
   }
 
   return (
@@ -116,6 +149,8 @@ export function SettingsPage() {
         </div>
         {saveMessage && <span className="save-toast">{saveMessage}</span>}
       </div>
+
+      {errorMessage && <div className="form-error">{errorMessage}</div>}
 
       {activeTab === 'profile' && (
         <form className="settings-form" onSubmit={handleProfileSave}>
@@ -170,8 +205,8 @@ export function SettingsPage() {
           </div>
 
           <div className="settings-actions">
-            <button type="submit" className="primary-btn">
-              Save Profile Changes
+            <button type="submit" className="primary-btn" disabled={isSaving}>
+              {isSaving ? 'Saving...' : 'Save Profile Changes'}
             </button>
           </div>
         </form>
@@ -198,9 +233,11 @@ export function SettingsPage() {
               <input
                 type="checkbox"
                 checked={settings.lowStockAlertsEnabled}
-                onChange={(e) =>
-                  updateSettings({ lowStockAlertsEnabled: e.target.checked })
-                }
+                onChange={(e) => {
+                  void updateSettings({
+                    lowStockAlertsEnabled: e.target.checked,
+                  })
+                }}
               />
               <span>Show live low-stock alerts in topbar notifications</span>
             </label>
@@ -209,20 +246,21 @@ export function SettingsPage() {
               <input
                 type="checkbox"
                 checked={settings.emailDigestEnabled}
-                onChange={(e) =>
-                  updateSettings({ emailDigestEnabled: e.target.checked })
-                }
+                onChange={(e) => {
+                  void updateSettings({ emailDigestEnabled: e.target.checked })
+                }}
               />
               <span>Enable daily AI summary digest</span>
             </label>
 
             <div className="settings-actions">
-              <button type="submit" className="primary-btn">
-                Save Preferences
+              <button type="submit" className="primary-btn" disabled={isSaving}>
+                {isSaving ? 'Saving...' : 'Save Preferences'}
               </button>
               <button
                 type="button"
                 className="secondary-btn"
+                disabled={isSaving}
                 onClick={handleReset}
               >
                 Reset Demo Data
@@ -255,10 +293,17 @@ export function SettingsPage() {
                 <button
                   type="button"
                   className={isCurrent ? 'secondary-btn' : 'primary-btn'}
-                  disabled={isCurrent}
+                  disabled={isCurrent || isSaving}
                   onClick={() => {
-                    updateSettings({ plan: plan.tier })
-                    showToast(`Switched to ${plan.tier} plan!`)
+                    void updateSettings({ plan: plan.tier })
+                      .then(() => showToast(`Switched to ${plan.tier} plan!`))
+                      .catch((err: unknown) =>
+                        setErrorMessage(
+                          err instanceof Error
+                            ? err.message
+                            : 'Unable to update plan.'
+                        )
+                      )
                   }}
                 >
                   {isCurrent ? 'Current Plan' : `Switch to ${plan.tier}`}

@@ -1,0 +1,225 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum ProductUnit {
+  piece
+  kg
+  litre
+}
+
+enum OrderStatus {
+  Completed
+  Pending
+  Processing
+}
+
+enum CustomerSegment {
+  VIP
+  Returning
+  New
+}
+
+enum EmployeeStatus {
+  Active
+  OnLeave @map("On Leave")
+}
+
+enum PlanTier {
+  Starter
+  GrowthPro  @map("Growth Pro")
+  Enterprise
+}
+
+enum PaymentMethod {
+  Cash
+  UPI
+  Card
+}
+
+enum PurchaseOrderStatus {
+  Draft
+  Ordered
+  PartiallyReceived @map("Partially Received")
+  Received
+}
+
+enum PurchasePaymentStatus {
+  Unpaid
+  Partial
+  PaidRecordedLocally @map("Paid (Recorded Locally)")
+}
+
+model Product {
+  id           String      @id @default(cuid())
+  name         String
+  sku          String      @unique
+  category     String
+  price        Decimal     @db.Decimal(12, 2)
+  purchaseCost Decimal?    @db.Decimal(12, 2)
+  unit         ProductUnit @default(piece)
+  stock        Decimal     @default(0) @db.Decimal(12, 3)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  saleItems          SaleItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+
+  @@index([category])
+  @@index([stock])
+}
+
+model Sale {
+  id               String        @id @default(cuid())
+  saleCode         String        @unique
+  customerName     String        @default("Walk-in Customer")
+  subtotal         Decimal       @db.Decimal(12, 2)
+  totalAmount      Decimal       @db.Decimal(12, 2)
+  paymentMethod    PaymentMethod
+  paymentStatus    String
+  paymentReference String?
+  soldAt           DateTime      @default(now())
+
+  items SaleItem[]
+
+  @@index([soldAt])
+}
+
+model SaleItem {
+  id          String      @id @default(cuid())
+  saleId      String
+  productId   String
+  productName String
+  sku         String
+  unit        ProductUnit @default(piece)
+  unitPrice   Decimal     @db.Decimal(12, 2)
+  quantity    Decimal     @db.Decimal(12, 3)
+  lineTotal   Decimal     @db.Decimal(12, 2)
+
+  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([saleId])
+  @@index([productId])
+}
+
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String
+  email     String
+  address   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  purchaseOrders PurchaseOrder[]
+}
+
+model PurchaseOrder {
+  id              String                @id @default(cuid())
+  poCode          String                @unique
+  orderDate       DateTime              @default(now())
+  supplierId      String
+  supplierName    String
+  supplierPhone   String?
+  supplierEmail   String?
+  supplierAddress String?
+  totalCost       Decimal               @db.Decimal(12, 2)
+  status          PurchaseOrderStatus   @default(Ordered)
+  paymentStatus   PurchasePaymentStatus @default(Unpaid)
+  notes           String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  supplier Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  items    PurchaseOrderItem[]
+  receipts PurchaseReceipt[]
+
+  @@index([supplierId])
+  @@index([status])
+}
+
+model PurchaseOrderItem {
+  id              String      @id @default(cuid())
+  purchaseOrderId String
+  productId       String
+  productName     String
+  sku             String
+  unit            ProductUnit @default(piece)
+  orderedQty      Decimal     @db.Decimal(12, 3)
+  receivedQty     Decimal     @default(0) @db.Decimal(12, 3)
+  purchasePrice   Decimal     @db.Decimal(12, 2)
+  lineTotal       Decimal     @db.Decimal(12, 2)
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([purchaseOrderId, productId])
+  @@index([productId])
+}
+
+model PurchaseReceipt {
+  id              String   @id @default(cuid())
+  purchaseOrderId String
+  receiptToken    String   @unique
+  receivedAt      DateTime @default(now())
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+}
+
+model Order {
+  id        String      @id @default(cuid())
+  orderCode String      @unique
+  customer  String
+  product   String
+  quantity  Int
+  amount    Decimal     @db.Decimal(12, 2)
+  status    OrderStatus @default(Pending)
+  orderDate String
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+}
+
+model Customer {
+  id          String          @id @default(cuid())
+  name        String
+  email       String          @unique
+  phone       String
+  segment     CustomerSegment @default(New)
+  ordersCount Int             @default(0)
+  totalSpent  Decimal         @default(0) @db.Decimal(12, 2)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+}
+
+model Employee {
+  id         String         @id @default(cuid())
+  name       String
+  role       String
+  department String
+  email      String         @unique
+  status     EmployeeStatus @default(Active)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+}
+
+model BusinessSettings {
+  id                    Int      @id @default(1)
+  businessName          String   @default("BizFlow Retail Pvt. Ltd.")
+  adminName             String   @default("Business Admin")
+  adminRole             String   @default("Administrator")
+  adminEmail            String   @default("admin@bizflow.ai")
+  lowStockThreshold     Int      @default(10)
+  lowStockAlertsEnabled Boolean  @default(true)
+  emailDigestEnabled    Boolean  @default(true)
+  plan                  PlanTier @default(Starter)
+  updatedAt             DateTime @updatedAt
+}

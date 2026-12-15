@@ -31,6 +31,7 @@ export function EmployeesPage() {
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null)
   const [formState, setFormState] = useState<EmployeeFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const filteredEmployees = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
@@ -69,7 +70,7 @@ export function EmployeesPage() {
     setIsModalOpen(true)
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const name = formState.name.trim()
     const role = formState.role.trim()
@@ -88,13 +89,22 @@ export function EmployeesPage() {
       status: formState.status,
     }
 
-    if (editingEmployee) {
-      updateEmployee(editingEmployee.id, payload)
-    } else {
-      addEmployee(payload)
+    setIsSubmitting(true)
+    setFormError(null)
+    try {
+      if (editingEmployee) {
+        await updateEmployee(editingEmployee.id, payload)
+      } else {
+        await addEmployee(payload)
+      }
+      setIsModalOpen(false)
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Unable to save employee.'
+      )
+    } finally {
+      setIsSubmitting(false)
     }
-
-    setIsModalOpen(false)
   }
 
   return (
@@ -198,15 +208,15 @@ export function EmployeesPage() {
                         className={`status-toggle ${
                           emp.status === 'Active' ? 'completed' : 'pending'
                         }`}
-                        onClick={() =>
-                          updateEmployee(emp.id, {
+                        onClick={() => {
+                          void updateEmployee(emp.id, {
                             name: emp.name,
                             role: emp.role,
                             department: emp.department,
                             email: emp.email,
                             status: emp.status === 'Active' ? 'On Leave' : 'Active',
                           })
-                        }
+                        }}
                         title="Click to toggle status"
                       >
                         {emp.status}
@@ -224,7 +234,9 @@ export function EmployeesPage() {
                         <button
                           type="button"
                           className="action-btn delete-btn"
-                          onClick={() => deleteEmployee(emp.id)}
+                          onClick={() => {
+                            void deleteEmployee(emp.id)
+                          }}
                         >
                           Delete
                         </button>
@@ -337,8 +349,12 @@ export function EmployeesPage() {
             >
               Cancel
             </button>
-            <button type="submit" className="primary-btn">
-              {editingEmployee ? 'Save Changes' : 'Add Employee'}
+            <button type="submit" className="primary-btn" disabled={isSubmitting}>
+              {isSubmitting
+                ? 'Saving...'
+                : editingEmployee
+                  ? 'Save Changes'
+                  : 'Add Employee'}
             </button>
           </div>
         </form>

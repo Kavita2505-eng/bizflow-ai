@@ -67,7 +67,19 @@ function getInitials(name: string): string {
 export function Layout() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { products, orders, sales, suppliers, purchaseOrders, customers, employees, settings } = useBizFlow()
+  const {
+    products,
+    orders,
+    sales,
+    suppliers,
+    purchaseOrders,
+    customers,
+    employees,
+    settings,
+    isLoading,
+    loadError,
+    reloadData,
+  } = useBizFlow()
 
   const [isSearchOpen, setIsSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -479,7 +491,30 @@ export function Layout() {
           </div>
         </header>
 
-        <Outlet />
+        {loadError && (
+          <div className="form-error api-status-banner" role="alert">
+            <span>
+              <strong>Backend Connection Error:</strong> {loadError}
+            </span>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                void reloadData()
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {isLoading ? (
+          <section className="panel loading-panel">
+            <p>Connecting to BizFlow AI backend and loading Supabase data...</p>
+          </section>
+        ) : (
+          <Outlet />
+        )}
 
         <footer className="footer">
           © 2026 BizFlow AI · {settings.businessName} · Smart Business Management Platform
