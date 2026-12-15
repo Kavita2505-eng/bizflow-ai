@@ -2,7 +2,6 @@ import cors from 'cors'
 import express from 'express'
 import { env } from './config/env.js'
 import { errorHandler } from './lib/httpError.js'
-import { prisma } from './lib/prisma.js'
 import { productsRouter } from './routes/products.js'
 import { purchasesRouter } from './routes/purchases.js'
 import { salesRouter } from './routes/sales.js'
@@ -34,32 +33,11 @@ app.use(
 )
 app.use(express.json())
 
-app.get('/api/health', async (_req, res) => {
-  if (!env.databaseUrl) {
-    res.status(200).json({
-      status: 'ok',
-      database: 'not_configured',
-      message:
-        'Express server is running. Set DATABASE_URL in backend/.env to connect PostgreSQL.',
-    })
-    return
-  }
-
-  try {
-    await prisma.$queryRaw`SELECT 1`
-    res.status(200).json({
-      status: 'ok',
-      database: 'connected',
-    })
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Unable to reach PostgreSQL'
-    res.status(503).json({
-      status: 'degraded',
-      database: 'disconnected',
-      error: message,
-    })
-  }
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    message: 'BizFlow AI backend is running',
+  })
 })
 
 app.use('/api/products', productsRouter)
