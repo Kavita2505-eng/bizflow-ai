@@ -121,7 +121,7 @@ workspaceRouter.get(
       orders: orders.map(serializeOrder),
       customers: customers.map(serializeCustomer),
       employees: employees.map(serializeEmployee),
-      settings: serializeSettings(settings),
+      settings: serializeSettings(settings, isAdmin),
     })
   })
 )

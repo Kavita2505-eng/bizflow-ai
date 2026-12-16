@@ -181,6 +181,29 @@ export function createUserApi(input: {
   })
 }
 
+export function updateTeamUserRoleApi(id: string, role: AuthRole) {
+  return apiRequest<AuthUser>(`/auth/users/${encodeURIComponent(id)}/role`, {
+    method: 'PATCH',
+    body: JSON.stringify({ role }),
+  })
+}
+
+export function resetTeamUserPasswordApi(id: string, password: string) {
+  return apiRequest<{ ok: boolean; user: AuthUser }>(
+    `/auth/users/${encodeURIComponent(id)}/reset-password`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }
+  )
+}
+
+export function deleteTeamUserApi(id: string) {
+  return apiRequest<void>(`/auth/users/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
 export function fetchBootstrap() {
   return apiRequest<BootstrapPayload>('/bootstrap')
 }

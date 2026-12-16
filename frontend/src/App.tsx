@@ -1,8 +1,10 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import type { ReactNode } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import './App.css'
 import { AuthGate } from './components/AuthGate'
 import { Layout } from './components/Layout'
 import { BizFlowProvider } from './context/BizFlowContext'
+import { useBizFlow } from './context/bizFlowStore'
 import { AIAssistantPage } from './pages/AIAssistantPage'
 import { CustomersPage } from './pages/CustomersPage'
 import { DashboardPage } from './pages/DashboardPage'
@@ -15,6 +17,39 @@ import { PurchasesPage } from './pages/PurchasesPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { SalesHistoryPage } from './pages/SalesHistoryPage'
 import { SettingsPage } from './pages/SettingsPage'
+
+function AdminRoute({
+  children,
+  description,
+}: {
+  children: ReactNode
+  description: string
+}) {
+  const navigate = useNavigate()
+  const { currentUser } = useBizFlow()
+
+  if (currentUser?.role !== 'ADMIN') {
+    return (
+      <section className="panel">
+        <div className="page-toolbar">
+          <div>
+            <h3>Administrator Access Required</h3>
+            <p className="subtle-inline-text">{description}</p>
+          </div>
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => navigate('/')}
+          >
+            Back to Dashboard
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  return <>{children}</>
+}
 
 function App() {
   return (
@@ -31,11 +66,25 @@ function App() {
               <Route path="/purchases" element={<PurchasesPage />} />
               <Route path="/orders" element={<OrdersPage />} />
               <Route path="/customers" element={<CustomersPage />} />
-              <Route path="/employees" element={<EmployeesPage />} />
+              <Route
+                path="/employees"
+                element={
+                  <AdminRoute description="Employee records can only be viewed or managed by an administrator of your business.">
+                    <EmployeesPage />
+                  </AdminRoute>
+                }
+              />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/assistant" element={<AIAssistantPage />} />
               <Route path="/ai-assistant" element={<Navigate to="/assistant" replace />} />
-              <Route path="/settings" element={<SettingsPage />} />
+              <Route
+                path="/settings"
+                element={
+                  <AdminRoute description="Business settings, team accounts, and billing plans can only be managed by an administrator.">
+                    <SettingsPage />
+                  </AdminRoute>
+                }
+              />
               <Route path="*" element={<NotFoundPage />} />
             </Route>
           </Routes>

@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { createUserApi, fetchUsersApi } from '../api/bizflowApi'
+import {
+  createUserApi,
+  deleteTeamUserApi,
+  fetchUsersApi,
+  resetTeamUserPasswordApi,
+  updateTeamUserRoleApi,
+} from '../api/bizflowApi'
+import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
 import type { AuthRole, AuthUser, PlanTier } from '../types/bizflow'
 
@@ -86,6 +93,10 @@ function SettingsPageContent() {
   const [memberEmail, setMemberEmail] = useState('')
   const [memberPassword, setMemberPassword] = useState('')
   const [memberRole, setMemberRole] = useState<AuthRole>('STAFF')
+  const [busyUserId, setBusyUserId] = useState<string | null>(null)
+  const [resetTargetUser, setResetTargetUser] = useState<AuthUser | null>(null)
+  const [resetPasswordInput, setResetPasswordInput] = useState('')
+  const [resetPasswordError, setResetPasswordError] = useState<string | null>(null)
 
   const isLoadingTeam = activeTab === 'team' && !hasLoadedTeam
 
@@ -205,6 +216,63 @@ function SettingsPageContent() {
       )
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  const handleRoleChange = async (user: AuthUser, nextRole: AuthRole) => {
+    if (user.role === nextRole) return
+    setBusyUserId(user.id)
+    setErrorMessage(null)
+    try {
+      const updated = await updateTeamUserRoleApi(user.id, nextRole)
+      setTeamUsers((prev) => prev.map((u) => (u.id === user.id ? updated : u)))
+      showToast(`Updated ${updated.email} to ${updated.role}.`)
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to update team role.'
+      )
+    } finally {
+      setBusyUserId(null)
+    }
+  }
+
+  const handleResetPasswordSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!resetTargetUser) return
+    if (resetPasswordInput.length < 8) {
+      setResetPasswordError('Password must be at least 8 characters long.')
+      return
+    }
+    setBusyUserId(resetTargetUser.id)
+    setResetPasswordError(null)
+    try {
+      await resetTeamUserPasswordApi(resetTargetUser.id, resetPasswordInput)
+      const targetEmail = resetTargetUser.email
+      setResetTargetUser(null)
+      setResetPasswordInput('')
+      showToast(`Password reset for ${targetEmail}. Active sessions revoked.`)
+    } catch (err) {
+      setResetPasswordError(
+        err instanceof Error ? err.message : 'Unable to reset password.'
+      )
+    } finally {
+      setBusyUserId(null)
+    }
+  }
+
+  const handleDeleteTeamUser = async (user: AuthUser) => {
+    setBusyUserId(user.id)
+    setErrorMessage(null)
+    try {
+      await deleteTeamUserApi(user.id)
+      setTeamUsers((prev) => prev.filter((u) => u.id !== user.id))
+      showToast(`Removed team account ${user.email}.`)
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to remove team user.'
+      )
+    } finally {
+      setBusyUserId(null)
     }
   }
 
@@ -438,39 +506,87 @@ function SettingsPageContent() {
                   <th>NAME</th>
                   <th>EMAIL</th>
                   <th>ROLE</th>
+                  <th>ACTIONS</th>
                 </tr>
               </thead>
               <tbody>
                 {isLoadingTeam ? (
                   <tr>
-                    <td colSpan={3} className="empty-table-cell">
+                    <td colSpan={4} className="empty-table-cell">
                       Loading business user accounts...
                     </td>
                   </tr>
                 ) : teamUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="empty-table-cell">
+                    <td colSpan={4} className="empty-table-cell">
                       No user accounts found.
                     </td>
                   </tr>
                 ) : (
-                  teamUsers.map((u) => (
-                    <tr key={u.id}>
-                      <td>
-                        <strong>{u.name}</strong>
-                      </td>
-                      <td>{u.email}</td>
-                      <td>
-                        <span
-                          className={`status ${
-                            u.role === 'ADMIN' ? 'completed' : 'processing'
-                          }`}
-                        >
-                          {u.role}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
+                  teamUsers.map((u) => {
+                    const isSelf = u.id === currentUser?.id
+                    const isBusy = busyUserId === u.id
+                    return (
+                      <tr key={u.id}>
+                        <td>
+                          <strong>{u.name}</strong>
+                          {isSelf && (
+                            <span className="subtle-inline-text"> (You)</span>
+                          )}
+                        </td>
+                        <td>{u.email}</td>
+                        <td>
+                          {isSelf ? (
+                            <span className="status completed">{u.role}</span>
+                          ) : (
+                            <select
+                              aria-label={`Role for ${u.email}`}
+                              className="form-select"
+                              value={u.role}
+                              disabled={isBusy}
+                              onChange={(e) => {
+                                void handleRoleChange(
+                                  u,
+                                  e.target.value as AuthRole
+                                )
+                              }}
+                            >
+                              <option value="STAFF">STAFF</option>
+                              <option value="ADMIN">ADMIN</option>
+                            </select>
+                          )}
+                        </td>
+                        <td>
+                          <div className="table-actions">
+                            <button
+                              type="button"
+                              className="action-btn edit-btn"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setResetTargetUser(u)
+                                setResetPasswordInput('')
+                                setResetPasswordError(null)
+                              }}
+                            >
+                              Reset Password
+                            </button>
+                            {!isSelf && (
+                              <button
+                                type="button"
+                                className="action-btn delete-btn"
+                                disabled={isBusy}
+                                onClick={() => {
+                                  void handleDeleteTeamUser(u)
+                                }}
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })
                 )}
               </tbody>
             </table>
@@ -521,6 +637,62 @@ function SettingsPageContent() {
           })}
         </div>
       )}
+      <Modal
+        isOpen={Boolean(resetTargetUser)}
+        title="Reset Team Member Password"
+        subtitle={
+          resetTargetUser
+            ? `Set a new password for ${resetTargetUser.name} (${resetTargetUser.email}). Active sessions will be signed out.`
+            : undefined
+        }
+        onClose={() => {
+          setResetTargetUser(null)
+          setResetPasswordInput('')
+          setResetPasswordError(null)
+        }}
+      >
+        <form className="modal-form" onSubmit={handleResetPasswordSubmit}>
+          {resetPasswordError && (
+            <div className="form-error">{resetPasswordError}</div>
+          )}
+          <div className="form-field">
+            <label htmlFor="reset-member-password">New Password</label>
+            <input
+              id="reset-member-password"
+              type="password"
+              className="form-input"
+              placeholder="Minimum 8 characters"
+              value={resetPasswordInput}
+              onChange={(e) => setResetPasswordInput(e.target.value)}
+              minLength={8}
+              required
+              autoFocus
+            />
+          </div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                setResetTargetUser(null)
+                setResetPasswordInput('')
+                setResetPasswordError(null)
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="primary-btn"
+              disabled={Boolean(resetTargetUser && busyUserId === resetTargetUser.id)}
+            >
+              {resetTargetUser && busyUserId === resetTargetUser.id
+                ? 'Resetting...'
+                : 'Reset Password'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </section>
   )
 }

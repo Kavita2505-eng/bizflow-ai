@@ -395,7 +395,7 @@ export function Layout() {
               className="profile profile-button"
               onClick={() => setIsProfileMenuOpen((prev) => !prev)}
               aria-expanded={isProfileMenuOpen}
-              aria-label="Toggle admin menu"
+              aria-label="Toggle account menu"
             >
               <div className="avatar">{initials}</div>
               <div className="profile-meta">
@@ -505,9 +505,15 @@ export function Layout() {
             <button
               type="button"
               className="top-avatar top-avatar-btn"
-              onClick={() => navigate('/settings')}
-              title="Open Profile & Settings"
-              aria-label="Open Profile & Settings"
+              onClick={() => {
+                if (isAdmin) {
+                  navigate('/settings')
+                } else {
+                  setIsProfileMenuOpen((prev) => !prev)
+                }
+              }}
+              title={isAdmin ? 'Open Profile & Settings' : 'Open Account Menu'}
+              aria-label={isAdmin ? 'Open Profile & Settings' : 'Open Account Menu'}
             >
               {initials}
             </button>

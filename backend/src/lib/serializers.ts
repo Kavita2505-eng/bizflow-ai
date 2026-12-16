@@ -167,15 +167,15 @@ const PLAN_LABEL: Record<PlanTier, string> = {
   Enterprise: 'Enterprise',
 }
 
-export function serializeSettings(s: BusinessSettings) {
+export function serializeSettings(s: BusinessSettings, includeAdminDetails = true) {
   return {
     businessName: s.businessName,
-    adminName: s.adminName,
-    adminRole: s.adminRole,
-    adminEmail: s.adminEmail,
+    adminName: includeAdminDetails ? s.adminName : '',
+    adminRole: includeAdminDetails ? s.adminRole : '',
+    adminEmail: includeAdminDetails ? s.adminEmail : '',
     lowStockThreshold: s.lowStockThreshold,
     lowStockAlertsEnabled: s.lowStockAlertsEnabled,
     emailDigestEnabled: s.emailDigestEnabled,
-    plan: PLAN_LABEL[s.plan],
+    plan: includeAdminDetails ? PLAN_LABEL[s.plan] : 'Starter',
   }
 }
