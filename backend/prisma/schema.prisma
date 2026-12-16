@@ -56,10 +56,35 @@ enum PurchasePaymentStatus {
   PaidRecordedLocally @map("Paid (Recorded Locally)")
 }
 
+model Business {
+  id           String   @id @default(cuid())
+  name         String
+  isActive     Boolean  @default(true)
+  nextSaleSeq  Int      @default(1001)
+  nextPoSeq    Int      @default(2001)
+  nextOrderSeq Int      @default(1024)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  users              User[]
+  settings           BusinessSettings?
+  products           Product[]
+  sales              Sale[]
+  saleItems          SaleItem[]
+  suppliers          Supplier[]
+  purchaseOrders     PurchaseOrder[]
+  purchaseOrderItems PurchaseOrderItem[]
+  purchaseReceipts   PurchaseReceipt[]
+  orders             Order[]
+  customers          Customer[]
+  employees          Employee[]
+}
+
 model Product {
   id           String      @id @default(cuid())
+  businessId   String
   name         String
-  sku          String      @unique
+  sku          String
   category     String
   price        Decimal     @db.Decimal(12, 2)
   purchaseCost Decimal?    @db.Decimal(12, 2)
@@ -68,31 +93,44 @@ model Product {
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
+  business           Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
   saleItems          SaleItem[]
   purchaseOrderItems PurchaseOrderItem[]
 
+  @@unique([businessId, sku])
+  @@index([businessId])
   @@index([category])
   @@index([stock])
 }
 
 model Sale {
   id               String        @id @default(cuid())
-  saleCode         String        @unique
+  businessId       String
+  saleCode         String        @default(dbgenerated("('#SALE-' || (nextval('sale_code_seq'))::text)"))
+  customerId       String?
   customerName     String        @default("Walk-in Customer")
   subtotal         Decimal       @db.Decimal(12, 2)
   totalAmount      Decimal       @db.Decimal(12, 2)
   paymentMethod    PaymentMethod
   paymentStatus    String
   paymentReference String?
+  requestToken     String?
   soldAt           DateTime      @default(now())
 
-  items SaleItem[]
+  business Business   @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer?  @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  items    SaleItem[]
 
+  @@unique([businessId, saleCode])
+  @@unique([businessId, requestToken])
+  @@index([businessId])
   @@index([soldAt])
+  @@index([customerId])
 }
 
 model SaleItem {
   id          String      @id @default(cuid())
+  businessId  String
   saleId      String
   productId   String
   productName String
@@ -102,28 +140,35 @@ model SaleItem {
   quantity    Decimal     @db.Decimal(12, 3)
   lineTotal   Decimal     @db.Decimal(12, 2)
 
-  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
-  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  sale     Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
 
+  @@index([businessId])
   @@index([saleId])
   @@index([productId])
 }
 
 model Supplier {
-  id        String   @id @default(cuid())
-  name      String
-  phone     String
-  email     String
-  address   String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  phone      String
+  email      String
+  address    String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
+  business       Business        @relation(fields: [businessId], references: [id], onDelete: Restrict)
   purchaseOrders PurchaseOrder[]
+
+  @@index([businessId])
 }
 
 model PurchaseOrder {
   id              String                @id @default(cuid())
-  poCode          String                @unique
+  businessId      String
+  poCode          String                @default(dbgenerated("('#PO-' || (nextval('po_code_seq'))::text)"))
   orderDate       DateTime              @default(now())
   supplierId      String
   supplierName    String
@@ -137,16 +182,20 @@ model PurchaseOrder {
   createdAt       DateTime              @default(now())
   updatedAt       DateTime              @updatedAt
 
+  business Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
   supplier Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   items    PurchaseOrderItem[]
   receipts PurchaseReceipt[]
 
+  @@unique([businessId, poCode])
+  @@index([businessId])
   @@index([supplierId])
   @@index([status])
 }
 
 model PurchaseOrderItem {
   id              String      @id @default(cuid())
+  businessId      String
   purchaseOrderId String
   productId       String
   productName     String
@@ -157,62 +206,88 @@ model PurchaseOrderItem {
   purchasePrice   Decimal     @db.Decimal(12, 2)
   lineTotal       Decimal     @db.Decimal(12, 2)
 
+  business      Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   product       Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@unique([purchaseOrderId, productId])
+  @@index([businessId])
   @@index([productId])
 }
 
 model PurchaseReceipt {
   id              String   @id @default(cuid())
+  businessId      String
   purchaseOrderId String
-  receiptToken    String   @unique
+  receiptToken    String
   receivedAt      DateTime @default(now())
 
+  business      Business      @relation(fields: [businessId], references: [id], onDelete: Restrict)
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
 
+  @@unique([businessId, receiptToken])
+  @@index([businessId])
   @@index([purchaseOrderId])
 }
 
 model Order {
-  id        String      @id @default(cuid())
-  orderCode String      @unique
-  customer  String
-  product   String
-  quantity  Int
-  amount    Decimal     @db.Decimal(12, 2)
-  status    OrderStatus @default(Pending)
-  orderDate String
-  createdAt DateTime    @default(now())
-  updatedAt DateTime    @updatedAt
+  id         String      @id @default(cuid())
+  businessId String
+  orderCode  String
+  customer   String
+  product    String
+  quantity   Int
+  amount     Decimal     @db.Decimal(12, 2)
+  status     OrderStatus @default(Pending)
+  orderDate  String
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, orderCode])
+  @@index([businessId])
 }
 
 model Customer {
   id          String          @id @default(cuid())
+  businessId  String
   name        String
-  email       String          @unique
+  email       String
   phone       String
   segment     CustomerSegment @default(New)
   ordersCount Int             @default(0)
   totalSpent  Decimal         @default(0) @db.Decimal(12, 2)
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  sales    Sale[]
+
+  @@unique([businessId, email])
+  @@index([businessId])
 }
 
 model Employee {
   id         String         @id @default(cuid())
+  businessId String
   name       String
   role       String
   department String
-  email      String         @unique
+  email      String
   status     EmployeeStatus @default(Active)
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@unique([businessId, email])
+  @@index([businessId])
 }
 
 model BusinessSettings {
-  id                    Int      @id @default(1)
+  id                    Int      @id @default(autoincrement())
+  businessId            String   @unique
   businessName          String   @default("BizFlow Retail Pvt. Ltd.")
   adminName             String   @default("Business Admin")
   adminRole             String   @default("Administrator")
@@ -222,4 +297,27 @@ model BusinessSettings {
   emailDigestEnabled    Boolean  @default(true)
   plan                  PlanTier @default(Starter)
   updatedAt             DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+}
+
+enum UserRole {
+  ADMIN
+  STAFF
+}
+
+model User {
+  id           String   @id @default(cuid())
+  businessId   String
+  email        String   @unique
+  name         String
+  role         UserRole @default(STAFF)
+  passwordHash String
+  tokenVersion Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@index([businessId])
 }

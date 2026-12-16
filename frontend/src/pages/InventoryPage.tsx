@@ -11,8 +11,11 @@ const CATEGORIES = [
   'Accessories',
   'Electronics',
   'Home & Living',
+  'Beverage',
   'Other',
 ]
+
+const CUSTOM_CATEGORY_VALUE = '__custom__'
 
 const UNITS: ProductUnit[] = ['piece', 'kg', 'litre']
 
@@ -35,7 +38,8 @@ const EMPTY_FORM: ProductFormState = {
 }
 
 export function InventoryPage() {
-  const { products, settings, addProduct, updateProduct, deleteProduct } = useBizFlow()
+  const { currentUser, products, settings, addProduct, updateProduct, deleteProduct } = useBizFlow()
+  const isAdmin = currentUser?.role === 'ADMIN'
 
   const [searchTerm, setSearchTerm] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('All')
@@ -44,17 +48,25 @@ export function InventoryPage() {
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [formState, setFormState] = useState<ProductFormState>(EMPTY_FORM)
+  const [customCategory, setCustomCategory] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const [productToDelete, setProductToDelete] = useState<Product | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  const availableCategories = useMemo(() => {
+  const modalCategories = useMemo(() => {
     const set = new Set<string>(CATEGORIES)
-    products.forEach((p) => set.add(p.category))
-    return ['All', ...Array.from(set)]
+    products.forEach((p) => {
+      if (p.category.trim()) set.add(p.category.trim())
+    })
+    return Array.from(set)
   }, [products])
+
+  const availableCategories = useMemo(
+    () => ['All', ...modalCategories],
+    [modalCategories]
+  )
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
@@ -98,6 +110,7 @@ export function InventoryPage() {
   const openAddModal = () => {
     setEditingProduct(null)
     setFormState(EMPTY_FORM)
+    setCustomCategory('')
     setFormError(null)
     setIsFormOpen(true)
   }
@@ -112,6 +125,7 @@ export function InventoryPage() {
       price: String(product.price),
       stock: String(product.stock),
     })
+    setCustomCategory('')
     setFormError(null)
     setIsFormOpen(true)
   }
@@ -119,6 +133,7 @@ export function InventoryPage() {
   const closeFormModal = () => {
     setIsFormOpen(false)
     setEditingProduct(null)
+    setCustomCategory('')
     setFormError(null)
   }
 
@@ -127,7 +142,10 @@ export function InventoryPage() {
 
     const name = formState.name.trim()
     const sku = formState.sku.trim().toUpperCase()
-    const category = formState.category.trim() || 'Other'
+    const category =
+      formState.category === CUSTOM_CATEGORY_VALUE
+        ? customCategory.trim()
+        : formState.category.trim()
     const price = Number(formState.price)
     const stock = Number(formState.stock)
 
@@ -137,6 +155,10 @@ export function InventoryPage() {
     }
     if (!sku) {
       setFormError('Please enter a valid SKU.')
+      return
+    }
+    if (!category) {
+      setFormError('Please select or enter a product category.')
       return
     }
     if (Number.isNaN(price) || price < 0) {
@@ -366,16 +388,18 @@ export function InventoryPage() {
                           >
                             Edit
                           </button>
-                          <button
-                            type="button"
-                            className="action-btn delete-btn"
-                            onClick={() => {
-                              setDeleteError(null)
-                              setProductToDelete(product)
-                            }}
-                          >
-                            Delete
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              className="action-btn delete-btn"
+                              onClick={() => {
+                                setDeleteError(null)
+                                setProductToDelete(product)
+                              }}
+                            >
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -446,16 +470,33 @@ export function InventoryPage() {
                 id="product-category"
                 className="form-select full-width"
                 value={formState.category}
-                onChange={(e) =>
-                  setFormState((prev) => ({ ...prev, category: e.target.value }))
-                }
+                onChange={(e) => {
+                  const val = e.target.value
+                  setFormState((prev) => ({ ...prev, category: val }))
+                  if (val !== CUSTOM_CATEGORY_VALUE) {
+                    setCustomCategory('')
+                  }
+                }}
               >
-                {CATEGORIES.map((cat) => (
+                {modalCategories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
                 ))}
+                <option value={CUSTOM_CATEGORY_VALUE}>+ Custom Category...</option>
               </select>
+              {formState.category === CUSTOM_CATEGORY_VALUE && (
+                <input
+                  id="product-custom-category"
+                  type="text"
+                  className="form-input custom-category-input"
+                  placeholder="Enter custom category (e.g. Snacks)"
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  aria-label="Custom category"
+                  required
+                />
+              )}
             </div>
           </div>
 

@@ -2,13 +2,32 @@ import {
   CustomerSegment,
   EmployeeStatus,
   OrderStatus,
+  Prisma,
   PrismaClient,
   ProductUnit,
   PurchaseOrderStatus,
   PurchasePaymentStatus,
 } from '@prisma/client'
 
-export async function seedDatabase(prisma: PrismaClient) {
+type SeedClient = PrismaClient | Prisma.TransactionClient
+
+export async function seedDatabase(
+  prisma: SeedClient,
+  businessId = 'biz_legacy_default',
+  businessName = 'BizFlow Retail Pvt. Ltd.'
+) {
+  const existingBusiness = await prisma.business.findUnique({
+    where: { id: businessId },
+  })
+  if (!existingBusiness) {
+    await prisma.business.create({
+      data: {
+        id: businessId,
+        name: businessName,
+      },
+    })
+  }
+
   const initialProducts: Array<{
     name: string
     sku: string
@@ -85,29 +104,34 @@ export async function seedDatabase(prisma: PrismaClient) {
 
   for (const product of initialProducts) {
     await prisma.product.upsert({
-      where: { sku: product.sku },
+      where: {
+        businessId_sku: {
+          businessId,
+          sku: product.sku,
+        },
+      },
       update: {},
-      create: product,
+      create: {
+        ...product,
+        businessId,
+      },
     })
   }
 
   const suppliers = [
     {
-      id: 'sup-vanguard',
       name: 'Vanguard Apparel Mills',
       phone: '+91 98210 77811',
       email: 'dispatch@vanguardmills.example.in',
       address: 'Plot 14, Textile Park, Surat, Gujarat 395003',
     },
     {
-      id: 'sup-apex',
       name: 'Apex Footwear Distributors',
       phone: '+91 98114 55209',
       email: 'orders@apexfootwear.example.in',
       address: '42 Industrial Estate, Agra, UP 282004',
     },
     {
-      id: 'sup-metro',
       name: 'Metro Essentials Supply Co.',
       phone: '+91 97689 12045',
       email: 'sales@metroessentials.example.in',
@@ -116,34 +140,46 @@ export async function seedDatabase(prisma: PrismaClient) {
   ]
 
   for (const supplier of suppliers) {
-    await prisma.supplier.upsert({
-      where: { id: supplier.id },
-      update: {},
-      create: supplier,
+    const existingSupplier = await prisma.supplier.findFirst({
+      where: { businessId, email: supplier.email },
     })
+    if (!existingSupplier) {
+      await prisma.supplier.create({
+        data: {
+          ...supplier,
+          businessId,
+        },
+      })
+    }
   }
 
   const premiumTee = await prisma.product.findUnique({
-    where: { sku: 'SKU-CLT-101' },
+    where: { businessId_sku: { businessId, sku: 'SKU-CLT-101' } },
   })
-  if (premiumTee) {
+  const vanguardSupplier = await prisma.supplier.findFirst({
+    where: { businessId, email: 'dispatch@vanguardmills.example.in' },
+  })
+
+  if (premiumTee && vanguardSupplier) {
     await prisma.purchaseOrder.upsert({
-      where: { poCode: '#PO-2001' },
+      where: { businessId_poCode: { businessId, poCode: '#PO-2001' } },
       update: {},
       create: {
+        businessId,
         poCode: '#PO-2001',
         orderDate: new Date('2026-12-10T00:00:00.000Z'),
-        supplierId: 'sup-vanguard',
-        supplierName: 'Vanguard Apparel Mills',
-        supplierPhone: '+91 98210 77811',
-        supplierEmail: 'dispatch@vanguardmills.example.in',
-        supplierAddress: 'Plot 14, Textile Park, Surat, Gujarat 395003',
+        supplierId: vanguardSupplier.id,
+        supplierName: vanguardSupplier.name,
+        supplierPhone: vanguardSupplier.phone,
+        supplierEmail: vanguardSupplier.email,
+        supplierAddress: vanguardSupplier.address,
         totalCost: 24600,
         status: PurchaseOrderStatus.Received,
         paymentStatus: PurchasePaymentStatus.PaidRecordedLocally,
         notes: 'Seasonal cotton tee restock',
         items: {
           create: {
+            businessId,
             productId: premiumTee.id,
             productName: premiumTee.name,
             sku: premiumTee.sku,
@@ -156,6 +192,7 @@ export async function seedDatabase(prisma: PrismaClient) {
         },
         receipts: {
           create: {
+            businessId,
             receiptToken: 'rcv-seed-2001',
           },
         },
@@ -221,9 +258,17 @@ export async function seedDatabase(prisma: PrismaClient) {
 
   for (const order of orders) {
     await prisma.order.upsert({
-      where: { orderCode: order.orderCode },
+      where: {
+        businessId_orderCode: {
+          businessId,
+          orderCode: order.orderCode,
+        },
+      },
       update: {},
-      create: order,
+      create: {
+        ...order,
+        businessId,
+      },
     })
   }
 
@@ -279,9 +324,17 @@ export async function seedDatabase(prisma: PrismaClient) {
 
   for (const customer of customers) {
     await prisma.customer.upsert({
-      where: { email: customer.email },
+      where: {
+        businessId_email: {
+          businessId,
+          email: customer.email,
+        },
+      },
       update: {},
-      create: customer,
+      create: {
+        ...customer,
+        businessId,
+      },
     })
   }
 
@@ -324,18 +377,26 @@ export async function seedDatabase(prisma: PrismaClient) {
 
   for (const emp of employees) {
     await prisma.employee.upsert({
-      where: { email: emp.email },
+      where: {
+        businessId_email: {
+          businessId,
+          email: emp.email,
+        },
+      },
       update: {},
-      create: emp,
+      create: {
+        ...emp,
+        businessId,
+      },
     })
   }
 
   await prisma.businessSettings.upsert({
-    where: { id: 1 },
+    where: { businessId },
     update: {},
     create: {
-      id: 1,
-      businessName: 'BizFlow Retail Pvt. Ltd.',
+      businessId,
+      businessName,
       adminName: 'Business Admin',
       adminRole: 'Administrator',
       adminEmail: 'admin@bizflow.ai',

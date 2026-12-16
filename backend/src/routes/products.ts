@@ -1,8 +1,9 @@
 import { Router } from 'express'
-import { ProductUnit } from '@prisma/client'
+import { ProductUnit, UserRole } from '@prisma/client'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
 import { prisma } from '../lib/prisma.js'
 import { roundMoney, roundQty, serializeProduct } from '../lib/serializers.js'
+import { requireBusinessId, requireRole } from '../middleware/auth.js'
 
 export const productsRouter = Router()
 
@@ -77,8 +78,10 @@ function validateProductPayload(body: Record<string, unknown>) {
 
 productsRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rows = await prisma.product.findMany({
+      where: { businessId },
       orderBy: { createdAt: 'desc' },
     })
     res.json(rows.map(serializeProduct))
@@ -88,9 +91,15 @@ productsRouter.get(
 productsRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const data = validateProductPayload(req.body ?? {})
     const duplicate = await prisma.product.findUnique({
-      where: { sku: data.sku },
+      where: {
+        businessId_sku: {
+          businessId,
+          sku: data.sku,
+        },
+      },
     })
     if (duplicate) {
       throw new HttpError(
@@ -101,6 +110,7 @@ productsRouter.post(
 
     const created = await prisma.product.create({
       data: {
+        businessId,
         name: data.name,
         sku: data.sku,
         category: data.category,
@@ -119,15 +129,18 @@ productsRouter.post(
 productsRouter.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const id = String(req.params.id)
-    const existing = await prisma.product.findUnique({ where: { id } })
+    const existing = await prisma.product.findFirst({
+      where: { id, businessId },
+    })
     if (!existing) {
       throw new HttpError(404, 'Product not found.')
     }
 
     const data = validateProductPayload(req.body ?? {})
     const duplicate = await prisma.product.findFirst({
-      where: { sku: data.sku, NOT: { id } },
+      where: { businessId, sku: data.sku, NOT: { id } },
     })
     if (duplicate) {
       throw new HttpError(
@@ -156,8 +169,17 @@ productsRouter.put(
 
 productsRouter.delete(
   '/:id',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const id = String(req.params.id)
+    const existing = await prisma.product.findFirst({
+      where: { id, businessId },
+      select: { id: true },
+    })
+    if (!existing) {
+      throw new HttpError(404, 'Product not found.')
+    }
     await prisma.product.delete({ where: { id } })
     res.status(204).send()
   })

@@ -1,3 +1,14 @@
+export type AuthRole = 'ADMIN' | 'STAFF'
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  role: AuthRole
+  businessId: string
+  businessName: string
+}
+
 export type OrderStatus = 'Completed' | 'Pending' | 'Processing'
 
 export type ProductUnit = 'piece' | 'kg' | 'litre'
@@ -92,6 +103,7 @@ export interface Sale {
   paymentMethod: PaymentMethod
   paymentStatus: PaymentVerificationStatus
   paymentReference?: string
+  customerId?: string
   customerName?: string
 }
 
@@ -99,7 +111,9 @@ export interface CompleteSaleInput {
   items: Array<{ productId: string; quantity: number }>
   paymentMethod: PaymentMethod
   paymentReference?: string
+  customerId?: string
   customerName?: string
+  requestToken?: string
 }
 
 export type CompleteSaleResult =

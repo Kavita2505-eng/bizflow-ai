@@ -2,7 +2,13 @@ import { Router } from 'express'
 import { PaymentMethod, ProductUnit } from '@prisma/client'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
 import { prisma } from '../lib/prisma.js'
-import { roundMoney, roundQty, serializeSale } from '../lib/serializers.js'
+import {
+  roundMoney,
+  roundQty,
+  serializeCustomer,
+  serializeSale,
+} from '../lib/serializers.js'
+import { requireBusinessId } from '../middleware/auth.js'
 
 export const salesRouter = Router()
 
@@ -10,8 +16,10 @@ const VALID_METHODS = new Set<string>(['Cash', 'UPI', 'Card'])
 
 salesRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const sales = await prisma.sale.findMany({
+      where: { businessId },
       include: { items: true },
       orderBy: { soldAt: 'desc' },
     })
@@ -22,11 +30,14 @@ salesRouter.get(
 salesRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as {
       items?: Array<{ productId?: unknown; quantity?: unknown }>
       paymentMethod?: unknown
       paymentReference?: unknown
+      customerId?: unknown
       customerName?: unknown
+      requestToken?: unknown
     }
 
     const rawItems = Array.isArray(body.items) ? body.items : []
@@ -65,20 +76,23 @@ salesRouter.post(
       typeof body.paymentReference === 'string' && body.paymentReference.trim()
         ? body.paymentReference.trim()
         : null
-    const customerName =
+    const requestedCustomerId =
+      typeof body.customerId === 'string' && body.customerId.trim()
+        ? body.customerId.trim()
+        : null
+    const requestedCustomerName =
       typeof body.customerName === 'string' && body.customerName.trim()
         ? body.customerName.trim()
         : 'Walk-in Customer'
+    const requestToken =
+      typeof body.requestToken === 'string' && body.requestToken.trim()
+        ? body.requestToken.trim()
+        : null
 
     const productIds = Array.from(qtyByProduct.keys())
-    const [products, existingSales] = await Promise.all([
-      prisma.product.findMany({
-        where: { id: { in: productIds } },
-      }),
-      prisma.sale.findMany({
-        select: { saleCode: true },
-      }),
-    ])
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds }, businessId },
+    })
     const productMap = new Map(products.map((p) => [p.id, p]))
 
     const saleItemCreates: Array<{
@@ -145,67 +159,136 @@ salesRouter.post(
       saleItemCreates.reduce((sum, item) => sum + item.lineTotal, 0)
     )
 
-    const existingNums = existingSales
-      .map((s) => Number(s.saleCode.replace('#SALE-', '')))
-      .filter((n) => Number.isFinite(n))
-    const nextNum =
-      existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1001
-    const saleCode = `#SALE-${nextNum}`
-
     const paymentStatus =
       paymentMethod === PaymentMethod.Cash
         ? 'Recorded (Cash)'
         : 'Recorded (Unverified — No Gateway)'
 
     try {
-      const txResults = await prisma.$transaction([
-        ...deductionChecks.map((item) =>
-          prisma.product.update({
-            where: {
-              id: item.id,
-              stock: { gte: item.requestedQty },
-            },
-            data: {
-              stock: { decrement: item.requestedQty },
-            },
+      const { createdSale, updatedCustomer } = await prisma.$transaction(
+        async (tx) => {
+          if (requestToken) {
+            const existingRequest = await tx.sale.findUnique({
+              where: {
+                businessId_requestToken: {
+                  businessId,
+                  requestToken,
+                },
+              },
+              select: { id: true },
+            })
+            if (existingRequest) {
+              throw new HttpError(
+                409,
+                'Duplicate checkout submission detected. Stock and customer totals were not updated twice.'
+              )
+            }
+          }
+
+          let resolvedCustomerId: string | null = null
+          let resolvedCustomerName = requestedCustomerName
+
+          if (requestedCustomerId) {
+            const customer = await tx.customer.findFirst({
+              where: { id: requestedCustomerId, businessId },
+            })
+            if (!customer) {
+              throw new HttpError(404, 'Selected customer was not found.')
+            }
+            resolvedCustomerId = customer.id
+            resolvedCustomerName = customer.name
+          } else if (
+            requestedCustomerName.toLowerCase() !== 'walk-in customer'
+          ) {
+            const matches = await tx.customer.findMany({
+              where: {
+                businessId,
+                name: { equals: requestedCustomerName, mode: 'insensitive' },
+              },
+              take: 2,
+            })
+            if (matches.length === 1) {
+              resolvedCustomerId = matches[0].id
+              resolvedCustomerName = matches[0].name
+            }
+          }
+
+          for (const item of deductionChecks) {
+            await tx.product.update({
+              where: {
+                id: item.id,
+                businessId,
+                stock: { gte: item.requestedQty },
+              },
+              data: {
+                stock: { decrement: item.requestedQty },
+              },
+            })
+          }
+
+          const biz = await tx.business.update({
+            where: { id: businessId },
+            data: { nextSaleSeq: { increment: 1 } },
+            select: { nextSaleSeq: true },
           })
-        ),
-        prisma.sale.create({
-          data: {
-            saleCode,
-            customerName,
-            subtotal,
-            totalAmount: subtotal,
-            paymentMethod,
-            paymentStatus,
-            paymentReference,
-            items: {
-              create: saleItemCreates,
+          const saleCode = `#SALE-${biz.nextSaleSeq - 1}`
+
+          const sale = await tx.sale.create({
+            data: {
+              businessId,
+              saleCode,
+              customerId: resolvedCustomerId,
+              customerName: resolvedCustomerName,
+              subtotal,
+              totalAmount: subtotal,
+              paymentMethod,
+              paymentStatus,
+              paymentReference,
+              requestToken,
+              items: {
+                create: saleItemCreates.map((item) => ({
+                  ...item,
+                  businessId,
+                })),
+              },
             },
-          },
-          include: { items: true },
-        }),
-      ])
+            include: { items: true },
+          })
 
-      const createdSale = txResults[txResults.length - 1] as Awaited<
-        ReturnType<typeof prisma.sale.create<{
-          data: never
-          include: { items: true }
-        }>>
-      >
+          const customer = resolvedCustomerId
+            ? await tx.customer.update({
+                where: { id: resolvedCustomerId },
+                data: {
+                  ordersCount: { increment: 1 },
+                  totalSpent: { increment: subtotal },
+                },
+              })
+            : null
 
-      res.status(201).json(serializeSale(createdSale))
+          return { createdSale: sale, updatedCustomer: customer }
+        }
+      )
+
+      res.status(201).json({
+        ...serializeSale(createdSale),
+        ...(updatedCustomer
+          ? { updatedCustomer: serializeCustomer(updatedCustomer) }
+          : {}),
+      })
     } catch (err) {
-      if (
-        err &&
-        typeof err === 'object' &&
-        'code' in err &&
-        err.code === 'P2025'
-      ) {
-        throw new HttpError(
-          409,
-          'Insufficient stock due to a concurrent sale. Please review your cart.'
-        )
+      if (err && typeof err === 'object' && 'code' in err) {
+        if (err.code === 'P2025') {
+          throw new HttpError(
+            409,
+            'Insufficient stock due to a concurrent sale. Please review your cart.'
+          )
+        }
+        if (err.code === 'P2002') {
+          throw new HttpError(
+            409,
+            'Duplicate checkout submission detected. Stock and customer totals were not updated twice.'
+          )
+        }
       }
       throw err
     }

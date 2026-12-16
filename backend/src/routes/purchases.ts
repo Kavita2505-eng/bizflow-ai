@@ -3,6 +3,7 @@ import {
   ProductUnit,
   PurchaseOrderStatus,
   PurchasePaymentStatus,
+  UserRole,
 } from '@prisma/client'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
 import { prisma } from '../lib/prisma.js'
@@ -11,6 +12,7 @@ import {
   roundQty,
   serializePurchaseOrder,
 } from '../lib/serializers.js'
+import { requireBusinessId, requireRole } from '../middleware/auth.js'
 
 export const purchasesRouter = Router()
 
@@ -24,10 +26,11 @@ function mapPaymentStatusInput(value: unknown): PurchasePaymentStatus {
   return PurchasePaymentStatus.Unpaid
 }
 
-async function findPOByIdOrCode(rawId: string) {
+async function findPOByIdOrCode(rawId: string, businessId: string) {
   const decoded = decodeURIComponent(rawId)
   return prisma.purchaseOrder.findFirst({
     where: {
+      businessId,
       OR: [{ id: decoded }, { poCode: decoded }],
     },
     include: { items: true, receipts: true },
@@ -36,8 +39,10 @@ async function findPOByIdOrCode(rawId: string) {
 
 purchasesRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rows = await prisma.purchaseOrder.findMany({
+      where: { businessId },
       include: { items: true, receipts: true },
       orderBy: { createdAt: 'desc' },
     })
@@ -48,6 +53,7 @@ purchasesRouter.get(
 purchasesRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as {
       supplierId?: unknown
       status?: unknown
@@ -67,8 +73,8 @@ purchasesRouter.post(
       throw new HttpError(400, 'Please select a valid supplier.')
     }
 
-    const supplier = await prisma.supplier.findUnique({
-      where: { id: supplierId },
+    const supplier = await prisma.supplier.findFirst({
+      where: { id: supplierId, businessId },
     })
     if (!supplier) {
       throw new HttpError(404, 'Selected supplier was not found.')
@@ -96,7 +102,7 @@ purchasesRouter.post(
       .map((i) => (typeof i.productId === 'string' ? i.productId.trim() : ''))
       .filter(Boolean)
     const products = await prisma.product.findMany({
-      where: { id: { in: productIds } },
+      where: { id: { in: productIds }, businessId },
     })
     const productMap = new Map(products.map((p) => [p.id, p]))
 
@@ -182,34 +188,37 @@ purchasesRouter.post(
       poItems.reduce((sum, item) => sum + item.lineTotal, 0)
     )
 
-    const existingPOs = await prisma.purchaseOrder.findMany({
-      select: { poCode: true },
-    })
-    const existingNums = existingPOs
-      .map((po) => Number(po.poCode.replace('#PO-', '')))
-      .filter((n) => Number.isFinite(n))
-    const nextNum =
-      existingNums.length > 0 ? Math.max(...existingNums) + 1 : 2001
-    const poCode = `#PO-${nextNum}`
-
     // Creating a Draft or Ordered PO does NOT increase inventory stock.
-    const created = await prisma.purchaseOrder.create({
-      data: {
-        poCode,
-        supplierId: supplier.id,
-        supplierName: supplier.name,
-        supplierPhone: supplier.phone,
-        supplierEmail: supplier.email,
-        supplierAddress: supplier.address,
-        totalCost,
-        status: initialStatus,
-        paymentStatus,
-        notes,
-        items: {
-          create: poItems,
+    const created = await prisma.$transaction(async (tx) => {
+      const biz = await tx.business.update({
+        where: { id: businessId },
+        data: { nextPoSeq: { increment: 1 } },
+        select: { nextPoSeq: true },
+      })
+      const poCode = `#PO-${biz.nextPoSeq - 1}`
+
+      return tx.purchaseOrder.create({
+        data: {
+          businessId,
+          poCode,
+          supplierId: supplier.id,
+          supplierName: supplier.name,
+          supplierPhone: supplier.phone,
+          supplierEmail: supplier.email,
+          supplierAddress: supplier.address,
+          totalCost,
+          status: initialStatus,
+          paymentStatus,
+          notes,
+          items: {
+            create: poItems.map((item) => ({
+              ...item,
+              businessId,
+            })),
+          },
         },
-      },
-      include: { items: true, receipts: true },
+        include: { items: true, receipts: true },
+      })
     })
 
     res.status(201).json(serializePurchaseOrder(created))
@@ -219,7 +228,8 @@ purchasesRouter.post(
 purchasesRouter.patch(
   '/:id/order',
   asyncHandler(async (req, res) => {
-    const existing = await findPOByIdOrCode(String(req.params.id))
+    const businessId = requireBusinessId(req)
+    const existing = await findPOByIdOrCode(String(req.params.id), businessId)
     if (!existing) {
       throw new HttpError(404, 'Purchase order not found.')
     }
@@ -242,7 +252,8 @@ purchasesRouter.patch(
 purchasesRouter.patch(
   '/:id/payment-status',
   asyncHandler(async (req, res) => {
-    const existing = await findPOByIdOrCode(String(req.params.id))
+    const businessId = requireBusinessId(req)
+    const existing = await findPOByIdOrCode(String(req.params.id), businessId)
     if (!existing) {
       throw new HttpError(404, 'Purchase order not found.')
     }
@@ -260,8 +271,10 @@ purchasesRouter.patch(
 
 purchasesRouter.delete(
   '/:id',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
-    const existing = await findPOByIdOrCode(String(req.params.id))
+    const businessId = requireBusinessId(req)
+    const existing = await findPOByIdOrCode(String(req.params.id), businessId)
     if (!existing) {
       throw new HttpError(404, 'Purchase order not found.')
     }
@@ -279,6 +292,7 @@ purchasesRouter.delete(
 purchasesRouter.post(
   '/:id/receive',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rawId = decodeURIComponent(String(req.params.id))
     const body = (req.body ?? {}) as {
       receiptToken?: unknown
@@ -312,7 +326,10 @@ purchasesRouter.post(
     }
 
     const po = await prisma.purchaseOrder.findFirst({
-      where: { OR: [{ id: rawId }, { poCode: rawId }] },
+      where: {
+        businessId,
+        OR: [{ id: rawId }, { poCode: rawId }],
+      },
       include: { items: true, receipts: true },
     })
 
@@ -408,6 +425,7 @@ purchasesRouter.post(
       const txResults = await prisma.$transaction([
         prisma.purchaseReceipt.create({
           data: {
+            businessId,
             purchaseOrderId: po.id,
             receiptToken,
           },
@@ -416,6 +434,7 @@ purchasesRouter.post(
           prisma.purchaseOrderItem.update({
             where: {
               id: u.itemId,
+              businessId,
               receivedQty: u.alreadyReceived,
             },
             data: { receivedQty: u.nextReceived },
@@ -424,7 +443,7 @@ purchasesRouter.post(
         // Increment stock and update purchaseCost ONLY; never overwrite selling price
         ...itemUpdates.map((u) =>
           prisma.product.update({
-            where: { id: u.productId },
+            where: { id: u.productId, businessId },
             data: {
               stock: { increment: u.receiveNow },
               purchaseCost: u.purchasePrice,
@@ -434,6 +453,7 @@ purchasesRouter.post(
         prisma.purchaseOrder.update({
           where: {
             id: po.id,
+            businessId,
             status: {
               in: [
                 PurchaseOrderStatus.Ordered,

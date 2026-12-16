@@ -22,10 +22,14 @@ if (resolvedEnvPath) {
 }
 
 const parsedPort = Number(process.env.PORT ?? 4000)
+const parsedJwtTtl = Number(process.env.JWT_EXPIRES_IN_SECONDS ?? 604800)
 
 export const env = {
   port: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 4000,
   nodeEnv: process.env.NODE_ENV ?? 'development',
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:5173',
   databaseUrl: process.env.DATABASE_URL ?? '',
+  jwtSecret: (process.env.JWT_SECRET ?? '').trim(),
+  jwtExpiresInSeconds:
+    Number.isFinite(parsedJwtTtl) && parsedJwtTtl > 0 ? parsedJwtTtl : 604800,
 }

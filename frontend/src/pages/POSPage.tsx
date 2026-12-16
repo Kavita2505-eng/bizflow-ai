@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SalesHistorySection } from '../components/SalesHistorySection'
 import { useBizFlow } from '../context/bizFlowStore'
@@ -28,6 +28,14 @@ export function POSPage() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
   const [lastCompletedSale, setLastCompletedSale] = useState<Sale | null>(null)
   const [isSubmittingSale, setIsSubmittingSale] = useState(false)
+  const requestTokenRef = useRef(crypto.randomUUID())
+
+  const matchedCustomer = useMemo(() => {
+    const q = customerName.trim().toLowerCase()
+    if (!q || q === 'walk-in customer') return null
+    const matches = customers.filter((c) => c.name.trim().toLowerCase() === q)
+    return matches.length === 1 ? matches[0] : null
+  }, [customerName, customers])
 
   const categories = useMemo(() => {
     const set = new Set<string>(['All'])
@@ -176,6 +184,7 @@ export function POSPage() {
     setCashTendered('')
     setPaymentReference('')
     setExternalPaymentConfirmed(false)
+    requestTokenRef.current = crypto.randomUUID()
   }
 
   const handlePaymentMethodChange = (method: PaymentMethod) => {
@@ -226,7 +235,9 @@ export function POSPage() {
         })),
         paymentMethod,
         paymentReference: paymentReference.trim() || undefined,
-        customerName: customerName.trim() || 'Walk-in Customer',
+        customerId: matchedCustomer?.id,
+        customerName: matchedCustomer?.name ?? (customerName.trim() || 'Walk-in Customer'),
+        requestToken: requestTokenRef.current,
       })
 
       if (!result.ok) {
@@ -239,6 +250,7 @@ export function POSPage() {
       setCashTendered('')
       setPaymentReference('')
       setExternalPaymentConfirmed(false)
+      requestTokenRef.current = crypto.randomUUID()
     } finally {
       setIsSubmittingSale(false)
     }
@@ -457,6 +469,13 @@ export function POSPage() {
                     <option key={c.id} value={c.name} />
                   ))}
                 </datalist>
+                {matchedCustomer && (
+                  <small className="field-hint">
+                    Linked customer: <strong>{matchedCustomer.name}</strong> · Orders:{' '}
+                    {matchedCustomer.ordersCount} · Total Spent:{' '}
+                    {formatINR(matchedCustomer.totalSpent)}
+                  </small>
+                )}
               </div>
 
               {checkoutError && (

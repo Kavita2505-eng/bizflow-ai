@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
 import type { Employee, EmployeeStatus } from '../types/bizflow'
@@ -23,7 +24,8 @@ const EMPTY_FORM: EmployeeFormState = {
 const DEPARTMENTS = ['Operations', 'Supply Chain', 'Sales', 'Support', 'Finance', 'Engineering']
 
 export function EmployeesPage() {
-  const { employees, addEmployee, updateEmployee, deleteEmployee } = useBizFlow()
+  const navigate = useNavigate()
+  const { currentUser, employees, addEmployee, updateEmployee, deleteEmployee } = useBizFlow()
   const [searchTerm, setSearchTerm] = useState('')
   const [deptFilter, setDeptFilter] = useState('All')
 
@@ -49,6 +51,24 @@ export function EmployeesPage() {
   const activeCount = employees.filter((e) => e.status === 'Active').length
   const leaveCount = employees.filter((e) => e.status === 'On Leave').length
   const departmentCount = new Set(employees.map((e) => e.department)).size
+
+  if (currentUser?.role !== 'ADMIN') {
+    return (
+      <section className="panel">
+        <div className="page-toolbar">
+          <div>
+            <h3>Administrator Access Required</h3>
+            <p className="subtle-inline-text">
+              Employee records can only be viewed or managed by an administrator of your business.
+            </p>
+          </div>
+          <button type="button" className="primary-btn" onClick={() => navigate('/')}>
+            Back to Dashboard
+          </button>
+        </div>
+      </section>
+    )
+  }
 
   const openAdd = () => {
     setEditingEmployee(null)

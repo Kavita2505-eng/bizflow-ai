@@ -76,6 +76,8 @@ export function Layout() {
     customers,
     employees,
     settings,
+    currentUser,
+    logout,
     isLoading,
     loadError,
     reloadData,
@@ -85,6 +87,8 @@ export function Layout() {
   const [searchQuery, setSearchQuery] = useState('')
   const [isNotifOpen, setIsNotifOpen] = useState(false)
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false)
+
+  const isAdmin = currentUser?.role === 'ADMIN'
 
   const currentMeta = ROUTE_META[location.pathname] ?? {
     title: 'BizFlow AI',
@@ -208,27 +212,29 @@ export function Layout() {
         })
       })
 
-    employees
-      .filter(
-        (e) =>
-          e.name.toLowerCase().includes(q) ||
-          e.role.toLowerCase().includes(q) ||
-          e.department.toLowerCase().includes(q)
-      )
-      .slice(0, 3)
-      .forEach((e) => {
-        items.push({
-          type: 'Employee',
-          label: e.name,
-          detail: `${e.role} · ${e.department}`,
-          path: '/employees',
+    if (isAdmin) {
+      employees
+        .filter(
+          (e) =>
+            e.name.toLowerCase().includes(q) ||
+            e.role.toLowerCase().includes(q) ||
+            e.department.toLowerCase().includes(q)
+        )
+        .slice(0, 3)
+        .forEach((e) => {
+          items.push({
+            type: 'Employee',
+            label: e.name,
+            detail: `${e.role} · ${e.department}`,
+            path: '/employees',
+          })
         })
-      })
+    }
 
     return items
-  }, [searchQuery, products, orders, sales, suppliers, purchaseOrders, customers, employees])
+  }, [searchQuery, products, orders, sales, suppliers, purchaseOrders, customers, employees, isAdmin])
 
-  const initials = getInitials(settings.adminName === 'Business Admin' ? 'Karan Kapoor' : settings.adminName)
+  const initials = getInitials(currentUser?.name ?? settings.adminName)
 
   return (
     <div className="app-layout">
@@ -239,7 +245,7 @@ export function Layout() {
             <h2>
               BizFlow<span>AI</span>
             </h2>
-            <small>Business Intelligence</small>
+            <small>{currentUser?.businessName ?? settings.businessName}</small>
           </div>
         </Link>
 
@@ -289,12 +295,14 @@ export function Layout() {
           >
             ♙ <span>Customers</span>
           </NavLink>
-          <NavLink
-            to="/employees"
-            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-          >
-            ♧ <span>Employees</span>
-          </NavLink>
+          {isAdmin && (
+            <NavLink
+              to="/employees"
+              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+            >
+              ♧ <span>Employees</span>
+            </NavLink>
+          )}
           <NavLink
             to="/reports"
             className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
@@ -312,41 +320,47 @@ export function Layout() {
           >
             ✧ <span>AI Assistant</span>
           </NavLink>
-          <NavLink
-            to="/settings"
-            className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
-          >
-            ⚙ <span>Settings</span>
-          </NavLink>
+          {isAdmin && (
+            <NavLink
+              to="/settings"
+              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
+            >
+              ⚙ <span>Settings</span>
+            </NavLink>
+          )}
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="upgrade-box">
-            <div className="upgrade-icon">✧</div>
-            <strong>Upgrade your business</strong>
-            <p>
-              Current plan: {settings.plan}. Unlock smarter business insights with AI.
-            </p>
-            <button
-              type="button"
-              onClick={() => navigate('/settings?tab=billing')}
-            >
-              Explore Plans →
-            </button>
-          </div>
+          {isAdmin && (
+            <div className="upgrade-box">
+              <div className="upgrade-icon">✧</div>
+              <strong>Upgrade your business</strong>
+              <p>
+                Current plan: {settings.plan}. Unlock smarter business insights with AI.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('/settings?tab=billing')}
+              >
+                Explore Plans →
+              </button>
+            </div>
+          )}
 
           <div className="profile-wrapper">
             {isProfileMenuOpen && (
               <div className="profile-popover" role="menu">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsProfileMenuOpen(false)
-                    navigate('/settings')
-                  }}
-                >
-                  ⚙ Business Settings
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfileMenuOpen(false)
+                      navigate('/settings')
+                    }}
+                  >
+                    ⚙ Business Settings
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -365,6 +379,15 @@ export function Layout() {
                 >
                   ▥ View Reports
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfileMenuOpen(false)
+                    void logout()
+                  }}
+                >
+                  ↪ Sign Out
+                </button>
               </div>
             )}
             <button
@@ -376,8 +399,8 @@ export function Layout() {
             >
               <div className="avatar">{initials}</div>
               <div className="profile-meta">
-                <strong>{settings.adminName}</strong>
-                <small>{settings.adminRole}</small>
+                <strong>{currentUser?.name ?? settings.adminName}</strong>
+                <small>{currentUser?.role ?? settings.adminRole}</small>
               </div>
               <span className="profile-more">⋯</span>
             </button>

@@ -24,7 +24,8 @@ const EMPTY_FORM: CustomerFormState = {
 }
 
 export function CustomersPage() {
-  const { customers, addCustomer, updateCustomer, deleteCustomer } = useBizFlow()
+  const { currentUser, customers, addCustomer, updateCustomer, deleteCustomer } = useBizFlow()
+  const isAdmin = currentUser?.role === 'ADMIN'
   const [searchTerm, setSearchTerm] = useState('')
   const [segmentFilter, setSegmentFilter] = useState<'All' | CustomerSegment>('All')
 
@@ -241,15 +242,17 @@ export function CustomersPage() {
                         >
                           Edit
                         </button>
-                        <button
-                          type="button"
-                          className="action-btn delete-btn"
-                          onClick={() => {
-                            void deleteCustomer(customer.id)
-                          }}
-                        >
-                          Delete
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="action-btn delete-btn"
+                            onClick={() => {
+                              void deleteCustomer(customer.id)
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

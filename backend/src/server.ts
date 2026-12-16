@@ -2,6 +2,8 @@ import cors from 'cors'
 import express from 'express'
 import { env } from './config/env.js'
 import { errorHandler } from './lib/httpError.js'
+import { requireAuth } from './middleware/auth.js'
+import { authRouter } from './routes/auth.js'
 import { productsRouter } from './routes/products.js'
 import { purchasesRouter } from './routes/purchases.js'
 import { salesRouter } from './routes/sales.js'
@@ -9,6 +11,7 @@ import { suppliersRouter } from './routes/suppliers.js'
 import { workspaceRouter } from './routes/workspace.js'
 
 const app = express()
+app.set('trust proxy', 1)
 
 const normalizeOrigin = (value: string) => value.trim().replace(/\/+$/, '')
 
@@ -40,11 +43,12 @@ app.get('/api/health', (_req, res) => {
   })
 })
 
-app.use('/api/products', productsRouter)
-app.use('/api/sales', salesRouter)
-app.use('/api/suppliers', suppliersRouter)
-app.use('/api/purchase-orders', purchasesRouter)
-app.use('/api', workspaceRouter)
+app.use('/api/auth', authRouter)
+app.use('/api/products', requireAuth, productsRouter)
+app.use('/api/sales', requireAuth, salesRouter)
+app.use('/api/suppliers', requireAuth, suppliersRouter)
+app.use('/api/purchase-orders', requireAuth, purchasesRouter)
+app.use('/api', requireAuth, workspaceRouter)
 
 app.use((_req, res) => {
   res.status(404).json({ error: 'API route not found.' })

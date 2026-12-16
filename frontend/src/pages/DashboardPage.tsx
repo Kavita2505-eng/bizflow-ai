@@ -22,7 +22,7 @@ const MONTHLY_SALES = [
 
 export function DashboardPage() {
   const navigate = useNavigate()
-  const { products, orders, sales, customers, settings } = useBizFlow()
+  const { currentUser, products, orders, sales, customers, settings } = useBizFlow()
   const [salesPeriod, setSalesPeriod] = useState<'This week' | 'This month'>('This week')
 
   const totalRevenue = useMemo(
@@ -37,36 +37,38 @@ export function DashboardPage() {
     [products, settings.lowStockThreshold]
   )
 
+  const activeBusinessName = currentUser?.businessName ?? settings.businessName
+
   const stats = [
     {
       title: 'Total Revenue',
-      value: formatINR(233807 + totalRevenue),
-      change: '+12.5%',
+      value: formatINR(totalRevenue),
+      change: `${orders.length + sales.length} transactions`,
       icon: '₹',
     },
     {
       title: 'Total Orders',
-      value: (1279 + orders.length).toLocaleString('en-IN'),
-      change: '+8.2%',
+      value: (orders.length + sales.length).toLocaleString('en-IN'),
+      change: `${orders.length} orders · ${sales.length} POS sales`,
       icon: '▤',
     },
     {
       title: 'Total Products',
       value: products.length.toLocaleString('en-IN'),
-      change: '+4.3%',
+      change: `${lowStockCount} low stock`,
       icon: '▦',
     },
     {
       title: 'Total Customers',
-      value: (2445 + customers.length).toLocaleString('en-IN'),
-      change: '+10.8%',
+      value: customers.length.toLocaleString('en-IN'),
+      change: 'Registered profiles',
       icon: '♙',
     },
   ]
 
   const chartData = salesPeriod === 'This week' ? WEEKLY_SALES : MONTHLY_SALES
-  const salesTotal = salesPeriod === 'This week' ? '₹84,250' : '₹3,42,600'
-  const salesDelta = salesPeriod === 'This week' ? '↑ 14.8%' : '↑ 18.4%'
+  const salesTotal = formatINR(totalRevenue)
+  const salesDelta = `${sales.length} POS · ${orders.length} Orders`
 
   const recentOrders = orders.slice(0, 4)
   const topProducts = products.slice(0, 4)
@@ -75,9 +77,12 @@ export function DashboardPage() {
     <>
       <section className="welcome-banner">
         <div>
-          <span className="banner-tag">BUSINESS OVERVIEW</span>
+          <span className="banner-tag">{activeBusinessName.toUpperCase()}</span>
           <h2>Grow your business with confidence.</h2>
-          <p>Track your performance, manage operations and discover new opportunities.</p>
+          <p>
+            Track live performance, inventory, POS billing, and customers for{' '}
+            <strong>{activeBusinessName}</strong>.
+          </p>
         </div>
         <div className="banner-art">✧</div>
       </section>
@@ -91,7 +96,7 @@ export function DashboardPage() {
             </div>
             <h2>{stat.value}</h2>
             <p>
-              <span className="positive">{stat.change}</span> vs last month
+              <span className="positive">{stat.change}</span>
             </p>
           </article>
         ))}

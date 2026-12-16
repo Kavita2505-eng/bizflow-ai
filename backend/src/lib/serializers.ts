@@ -69,6 +69,7 @@ export function serializeSale(sale: SaleWithItems) {
     paymentMethod: sale.paymentMethod,
     paymentStatus: sale.paymentStatus,
     ...(sale.paymentReference ? { paymentReference: sale.paymentReference } : {}),
+    ...(sale.customerId ? { customerId: sale.customerId } : {}),
     ...(sale.customerName ? { customerName: sale.customerName } : {}),
   }
 }

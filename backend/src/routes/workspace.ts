@@ -4,11 +4,17 @@ import {
   EmployeeStatus,
   OrderStatus,
   PlanTier,
+  UserRole,
 } from '@prisma/client'
 import { env } from '../config/env.js'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
 import { prisma } from '../lib/prisma.js'
 import { seedDatabase } from '../lib/seedDatabase.js'
+import {
+  type AuthenticatedRequest,
+  requireBusinessId,
+  requireRole,
+} from '../middleware/auth.js'
 import {
   roundMoney,
   serializeCustomer,
@@ -46,10 +52,13 @@ function mapPlanTier(value: unknown): PlanTier {
   return PlanTier.Starter
 }
 
-// Single bootstrap endpoint for initial workspace load
+// Single bootstrap endpoint for initial workspace load (strictly scoped by authenticated businessId)
 workspaceRouter.get(
   '/bootstrap',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const businessId = requireBusinessId(req)
+    const isAdmin = req.user?.role === UserRole.ADMIN
+
     const [
       products,
       sales,
@@ -60,26 +69,48 @@ workspaceRouter.get(
       employees,
       settingsRow,
     ] = await Promise.all([
-      prisma.product.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.product.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
       prisma.sale.findMany({
+        where: { businessId },
         include: { items: true },
         orderBy: { soldAt: 'desc' },
       }),
-      prisma.supplier.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.supplier.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
       prisma.purchaseOrder.findMany({
+        where: { businessId },
         include: { items: true, receipts: true },
         orderBy: { createdAt: 'desc' },
       }),
-      prisma.order.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.customer.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.employee.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.businessSettings.findUnique({ where: { id: 1 } }),
+      prisma.order.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.customer.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      isAdmin
+        ? prisma.employee.findMany({
+            where: { businessId },
+            orderBy: { createdAt: 'desc' },
+          })
+        : Promise.resolve([]),
+      prisma.businessSettings.findUnique({ where: { businessId } }),
     ])
 
     const settings =
       settingsRow ??
       (await prisma.businessSettings.create({
-        data: { id: 1 },
+        data: {
+          businessId,
+          businessName: req.user?.businessName ?? 'BizFlow Retail Pvt. Ltd.',
+        },
       }))
 
     res.json({
@@ -98,8 +129,12 @@ workspaceRouter.get(
 // ORDERS
 workspaceRouter.get(
   '/orders',
-  asyncHandler(async (_req, res) => {
-    const rows = await prisma.order.findMany({ orderBy: { createdAt: 'desc' } })
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
+    const rows = await prisma.order.findMany({
+      where: { businessId },
+      orderBy: { createdAt: 'desc' },
+    })
     res.json(rows.map(serializeOrder))
   })
 )
@@ -107,6 +142,7 @@ workspaceRouter.get(
 workspaceRouter.post(
   '/orders',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as Record<string, unknown>
     const customer =
       typeof body.customer === 'string' ? body.customer.trim() : ''
@@ -129,22 +165,26 @@ workspaceRouter.post(
       throw new HttpError(400, 'Amount must be 0 or greater.')
     }
 
-    const existing = await prisma.order.findMany({ select: { orderCode: true } })
-    const nums = existing
-      .map((o) => Number(o.orderCode.replace('#ORD-', '')))
-      .filter((n) => Number.isFinite(n))
-    const nextNum = nums.length > 0 ? Math.max(...nums) + 1 : 1024
+    const created = await prisma.$transaction(async (tx) => {
+      const biz = await tx.business.update({
+        where: { id: businessId },
+        data: { nextOrderSeq: { increment: 1 } },
+        select: { nextOrderSeq: true },
+      })
+      const orderCode = `#ORD-${biz.nextOrderSeq - 1}`
 
-    const created = await prisma.order.create({
-      data: {
-        orderCode: `#ORD-${nextNum}`,
-        customer,
-        product,
-        quantity,
-        amount: roundMoney(amount),
-        status: mapOrderStatus(body.status),
-        orderDate,
-      },
+      return tx.order.create({
+        data: {
+          businessId,
+          orderCode,
+          customer,
+          product,
+          quantity,
+          amount: roundMoney(amount),
+          status: mapOrderStatus(body.status),
+          orderDate,
+        },
+      })
     })
     res.status(201).json(serializeOrder(created))
   })
@@ -153,9 +193,13 @@ workspaceRouter.post(
 workspaceRouter.patch(
   '/orders/:id/status',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rawId = decodeURIComponent(String(req.params.id))
     const existing = await prisma.order.findFirst({
-      where: { OR: [{ id: rawId }, { orderCode: rawId }] },
+      where: {
+        businessId,
+        OR: [{ id: rawId }, { orderCode: rawId }],
+      },
     })
     if (!existing) throw new HttpError(404, 'Order not found.')
 
@@ -172,10 +216,15 @@ workspaceRouter.patch(
 
 workspaceRouter.delete(
   '/orders/:id',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rawId = decodeURIComponent(String(req.params.id))
     const existing = await prisma.order.findFirst({
-      where: { OR: [{ id: rawId }, { orderCode: rawId }] },
+      where: {
+        businessId,
+        OR: [{ id: rawId }, { orderCode: rawId }],
+      },
     })
     if (!existing) throw new HttpError(404, 'Order not found.')
     await prisma.order.delete({ where: { id: existing.id } })
@@ -186,8 +235,10 @@ workspaceRouter.delete(
 // CUSTOMERS
 workspaceRouter.get(
   '/customers',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rows = await prisma.customer.findMany({
+      where: { businessId },
       orderBy: { createdAt: 'desc' },
     })
     res.json(rows.map(serializeCustomer))
@@ -197,6 +248,7 @@ workspaceRouter.get(
 workspaceRouter.post(
   '/customers',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as Record<string, unknown>
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     const email = typeof body.email === 'string' ? body.email.trim() : ''
@@ -224,6 +276,7 @@ workspaceRouter.post(
 
     const created = await prisma.customer.create({
       data: {
+        businessId,
         name,
         email,
         phone,
@@ -239,7 +292,14 @@ workspaceRouter.post(
 workspaceRouter.put(
   '/customers/:id',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const id = String(req.params.id)
+    const existing = await prisma.customer.findFirst({
+      where: { id, businessId },
+      select: { id: true },
+    })
+    if (!existing) throw new HttpError(404, 'Customer not found.')
+
     const body = (req.body ?? {}) as Record<string, unknown>
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     const email = typeof body.email === 'string' ? body.email.trim() : ''
@@ -271,17 +331,29 @@ workspaceRouter.put(
 
 workspaceRouter.delete(
   '/customers/:id',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
-    await prisma.customer.delete({ where: { id: String(req.params.id) } })
+    const businessId = requireBusinessId(req)
+    const id = String(req.params.id)
+    const existing = await prisma.customer.findFirst({
+      where: { id, businessId },
+      select: { id: true },
+    })
+    if (!existing) throw new HttpError(404, 'Customer not found.')
+
+    await prisma.customer.delete({ where: { id } })
     res.status(204).send()
   })
 )
 
-// EMPLOYEES
+// EMPLOYEES (ADMIN-only + businessId-scoped)
 workspaceRouter.get(
   '/employees',
-  asyncHandler(async (_req, res) => {
+  requireRole(UserRole.ADMIN),
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rows = await prisma.employee.findMany({
+      where: { businessId },
       orderBy: { createdAt: 'desc' },
     })
     res.json(rows.map(serializeEmployee))
@@ -290,7 +362,9 @@ workspaceRouter.get(
 
 workspaceRouter.post(
   '/employees',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as Record<string, unknown>
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     const role = typeof body.role === 'string' ? body.role.trim() : ''
@@ -306,6 +380,7 @@ workspaceRouter.post(
 
     const created = await prisma.employee.create({
       data: {
+        businessId,
         name,
         role,
         department,
@@ -319,8 +394,16 @@ workspaceRouter.post(
 
 workspaceRouter.put(
   '/employees/:id',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const id = String(req.params.id)
+    const existing = await prisma.employee.findFirst({
+      where: { id, businessId },
+      select: { id: true },
+    })
+    if (!existing) throw new HttpError(404, 'Employee not found.')
+
     const body = (req.body ?? {}) as Record<string, unknown>
     const name = typeof body.name === 'string' ? body.name.trim() : ''
     const role = typeof body.role === 'string' ? body.role.trim() : ''
@@ -350,29 +433,47 @@ workspaceRouter.put(
 
 workspaceRouter.delete(
   '/employees/:id',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
-    await prisma.employee.delete({ where: { id: String(req.params.id) } })
+    const businessId = requireBusinessId(req)
+    const id = String(req.params.id)
+    const existing = await prisma.employee.findFirst({
+      where: { id, businessId },
+      select: { id: true },
+    })
+    if (!existing) throw new HttpError(404, 'Employee not found.')
+
+    await prisma.employee.delete({ where: { id } })
     res.status(204).send()
   })
 )
 
-// SETTINGS
+// SETTINGS (ADMIN-only + businessId-scoped)
 workspaceRouter.get(
   '/settings',
-  asyncHandler(async (_req, res) => {
+  requireRole(UserRole.ADMIN),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    const businessId = requireBusinessId(req)
     const settings =
-      (await prisma.businessSettings.findUnique({ where: { id: 1 } })) ??
-      (await prisma.businessSettings.create({ data: { id: 1 } }))
+      (await prisma.businessSettings.findUnique({ where: { businessId } })) ??
+      (await prisma.businessSettings.create({
+        data: {
+          businessId,
+          businessName: req.user?.businessName ?? 'BizFlow Retail Pvt. Ltd.',
+        },
+      }))
     res.json(serializeSettings(settings))
   })
 )
 
 workspaceRouter.put(
   '/settings',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as Record<string, unknown>
     const updated = await prisma.businessSettings.upsert({
-      where: { id: 1 },
+      where: { businessId },
       update: {
         ...(typeof body.businessName === 'string'
           ? { businessName: body.businessName.trim() }
@@ -402,7 +503,7 @@ workspaceRouter.put(
           : {}),
         ...(body.plan !== undefined ? { plan: mapPlanTier(body.plan) } : {}),
       },
-      create: { id: 1 },
+      create: { businessId },
     })
     res.json(serializeSettings(updated))
   })
@@ -410,26 +511,35 @@ workspaceRouter.put(
 
 workspaceRouter.post(
   '/settings/reset',
-  asyncHandler(async (_req, res) => {
-    if (env.nodeEnv === 'production') {
-      throw new HttpError(403, 'Demo data reset is disabled in production.')
+  requireRole(UserRole.ADMIN),
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    if (
+      env.nodeEnv === 'production' ||
+      process.env.ALLOW_DEMO_RESET !== 'true'
+    ) {
+      throw new HttpError(
+        403,
+        'Demo data reset is disabled in production and restricted environments.'
+      )
     }
 
-    await prisma.$transaction([
-      prisma.saleItem.deleteMany(),
-      prisma.sale.deleteMany(),
-      prisma.purchaseReceipt.deleteMany(),
-      prisma.purchaseOrderItem.deleteMany(),
-      prisma.purchaseOrder.deleteMany(),
-      prisma.order.deleteMany(),
-      prisma.customer.deleteMany(),
-      prisma.employee.deleteMany(),
-      prisma.supplier.deleteMany(),
-      prisma.product.deleteMany(),
-      prisma.businessSettings.deleteMany(),
-    ])
+    const businessId = requireBusinessId(req)
 
-    await seedDatabase(prisma)
+    await prisma.$transaction(async (tx) => {
+      await tx.saleItem.deleteMany({ where: { businessId } })
+      await tx.sale.deleteMany({ where: { businessId } })
+      await tx.purchaseReceipt.deleteMany({ where: { businessId } })
+      await tx.purchaseOrderItem.deleteMany({ where: { businessId } })
+      await tx.purchaseOrder.deleteMany({ where: { businessId } })
+      await tx.order.deleteMany({ where: { businessId } })
+      await tx.customer.deleteMany({ where: { businessId } })
+      await tx.employee.deleteMany({ where: { businessId } })
+      await tx.supplier.deleteMany({ where: { businessId } })
+      await tx.product.deleteMany({ where: { businessId } })
+      await tx.businessSettings.deleteMany({ where: { businessId } })
+
+      await seedDatabase(tx, businessId, req.user?.businessName)
+    })
 
     const [
       products,
@@ -441,20 +551,37 @@ workspaceRouter.post(
       employees,
       settings,
     ] = await Promise.all([
-      prisma.product.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.product.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
       prisma.sale.findMany({
+        where: { businessId },
         include: { items: true },
         orderBy: { soldAt: 'desc' },
       }),
-      prisma.supplier.findMany({ orderBy: { createdAt: 'desc' } }),
+      prisma.supplier.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
       prisma.purchaseOrder.findMany({
+        where: { businessId },
         include: { items: true, receipts: true },
         orderBy: { createdAt: 'desc' },
       }),
-      prisma.order.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.customer.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.employee.findMany({ orderBy: { createdAt: 'desc' } }),
-      prisma.businessSettings.findUniqueOrThrow({ where: { id: 1 } }),
+      prisma.order.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.customer.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.employee.findMany({
+        where: { businessId },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.businessSettings.findUniqueOrThrow({ where: { businessId } }),
     ])
 
     res.json({

@@ -1,4 +1,6 @@
 import type {
+  AuthRole,
+  AuthUser,
   BusinessSettings,
   CompleteSaleInput,
   CreatePurchaseOrderInput,
@@ -18,6 +20,44 @@ const rawApiUrl = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, ''
 const normalizedOrigin = rawApiUrl.replace(/\/api$/i, '')
 const API_BASE = `${normalizedOrigin}/api`
 
+const AUTH_TOKEN_KEY = 'bizflow_auth_token'
+let onUnauthorizedCallback: ((message?: string) => void) | null = null
+
+export function getStoredAuthToken(): string | null {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setStoredAuthToken(token: string) {
+  try {
+    window.localStorage.setItem(AUTH_TOKEN_KEY, token)
+  } catch {
+    // Ignore storage write failure in restricted contexts
+  }
+}
+
+export function clearStoredAuthToken() {
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_KEY)
+  } catch {
+    // Ignore storage removal failure
+  }
+}
+
+export function setOnUnauthorizedHandler(
+  handler: ((message?: string) => void) | null
+) {
+  onUnauthorizedCallback = handler
+}
+
+export interface AuthResponse {
+  token: string
+  user: AuthUser
+}
+
 export interface BootstrapPayload {
   products: Product[]
   orders: Order[]
@@ -30,10 +70,12 @@ export interface BootstrapPayload {
 }
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredAuthToken()
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
   })
@@ -61,10 +103,82 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
       payload && typeof payload.error === 'string'
         ? payload.error
         : `Request failed (${response.status})`
+    if (
+      response.status === 401 &&
+      !path.startsWith('/auth/login') &&
+      !path.startsWith('/auth/setup') &&
+      !path.startsWith('/auth/register')
+    ) {
+      clearStoredAuthToken()
+      onUnauthorizedCallback?.(message)
+    }
     throw new Error(message)
   }
 
   return payload as T
+}
+
+export function fetchAuthStatus() {
+  return apiRequest<{ setupRequired: boolean; registrationEnabled?: boolean }>(
+    '/auth/status'
+  )
+}
+
+export function setupAdminApi(input: {
+  name: string
+  email: string
+  password: string
+  businessName?: string
+}) {
+  return apiRequest<AuthResponse>('/auth/setup', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function registerBusinessApi(input: {
+  businessName: string
+  name: string
+  email: string
+  password: string
+}) {
+  return apiRequest<AuthResponse>('/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function loginApi(input: { email: string; password: string }) {
+  return apiRequest<AuthResponse>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function logoutApi() {
+  return apiRequest<{ ok: boolean }>('/auth/logout', {
+    method: 'POST',
+  })
+}
+
+export function fetchCurrentUserApi() {
+  return apiRequest<{ user: AuthUser }>('/auth/me')
+}
+
+export function fetchUsersApi() {
+  return apiRequest<AuthUser[]>('/auth/users')
+}
+
+export function createUserApi(input: {
+  name: string
+  email: string
+  password: string
+  role: AuthRole
+}) {
+  return apiRequest<AuthUser>('/auth/users', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
 }
 
 export function fetchBootstrap() {
@@ -96,7 +210,7 @@ export function deleteProductApi(id: string) {
 }
 
 export function createSaleApi(input: CompleteSaleInput) {
-  return apiRequest<Sale>('/sales', {
+  return apiRequest<Sale & { updatedCustomer?: Customer }>('/sales', {
     method: 'POST',
     body: JSON.stringify(input),
   })

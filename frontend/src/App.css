@@ -1953,3 +1953,93 @@ td {
     padding: 20px 16px;
   }
 }
+
+.auth-gate-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: #f7f8fc;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 28px;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.auth-brand h2 {
+  font-size: 20px;
+  font-weight: 800;
+  color: #171b31;
+}
+
+.auth-brand h2 span {
+  color: #5b5fe8;
+}
+
+.auth-brand small {
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.auth-heading {
+  margin-bottom: 18px;
+}
+
+.auth-heading h3 {
+  font-size: 18px;
+  color: #171b31;
+  margin-bottom: 6px;
+}
+
+.auth-heading p {
+  font-size: 13px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.auth-submit-btn {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.auth-mode-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.auth-mode-tabs .tab-pill {
+  flex: 1;
+  text-align: center;
+}
+
+.form-notice {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+.custom-category-input {
+  margin-top: 8px;
+}
+
+.field-hint {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  color: #4f46e5;
+}

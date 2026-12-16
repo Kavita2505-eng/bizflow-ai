@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import type {
+  AuthUser,
   BusinessSettings,
   CompleteSaleInput,
   CompleteSaleResult,
@@ -19,6 +20,25 @@ import type {
 } from '../types/bizflow'
 
 export interface BizFlowContextValue {
+  currentUser: AuthUser | null
+  isAuthChecking: boolean
+  setupRequired: boolean
+  authNotice: string | null
+  clearAuthNotice: () => void
+  login: (email: string, password: string) => Promise<void>
+  setupAdmin: (
+    name: string,
+    email: string,
+    password: string,
+    businessName?: string
+  ) => Promise<void>
+  registerBusiness: (
+    businessName: string,
+    name: string,
+    email: string,
+    password: string
+  ) => Promise<void>
+  logout: () => Promise<void>
   products: Product[]
   orders: Order[]
   sales: Sale[]

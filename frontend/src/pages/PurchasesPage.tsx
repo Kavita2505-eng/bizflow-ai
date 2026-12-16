@@ -46,6 +46,7 @@ function getPOStatusClass(status: PurchaseOrderStatus): string {
 
 export function PurchasesPage() {
   const {
+    currentUser,
     products,
     suppliers,
     purchaseOrders,
@@ -59,6 +60,7 @@ export function PurchasesPage() {
     deletePurchaseOrder,
     receivePurchaseGoods,
   } = useBizFlow()
+  const isAdmin = currentUser?.role === 'ADMIN'
 
   const [activeTab, setActiveTab] = useState<PurchasesTab>('orders')
   const [poSearch, setPoSearch] = useState('')
@@ -685,7 +687,7 @@ export function PurchasesPage() {
                             >
                               Receipt
                             </button>
-                            {po.status === 'Draft' && (
+                            {isAdmin && po.status === 'Draft' && (
                               <button
                                 type="button"
                                 className="action-btn delete-btn"
@@ -892,22 +894,24 @@ export function PurchasesPage() {
                           >
                             Edit
                           </button>
-                          <button
-                            type="button"
-                            className="action-btn delete-btn"
-                            onClick={() => {
-                              setActionError(null)
-                              void deleteSupplier(sup.id).catch((err: unknown) =>
-                                setActionError(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Unable to delete supplier.'
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              className="action-btn delete-btn"
+                              onClick={() => {
+                                setActionError(null)
+                                void deleteSupplier(sup.id).catch((err: unknown) =>
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Unable to delete supplier.'
+                                  )
                                 )
-                              )
-                            }}
-                          >
-                            Delete
-                          </button>
+                              }}
+                            >
+                              Delete
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

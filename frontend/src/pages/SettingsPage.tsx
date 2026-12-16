@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { createUserApi, fetchUsersApi } from '../api/bizflowApi'
 import { useBizFlow } from '../context/bizFlowStore'
-import type { PlanTier } from '../types/bizflow'
+import type { AuthRole, AuthUser, PlanTier } from '../types/bizflow'
 
-type SettingsTab = 'profile' | 'alerts' | 'billing'
+type SettingsTab = 'profile' | 'alerts' | 'billing' | 'team'
 
 const PLANS: Array<{
   tier: PlanTier
@@ -33,12 +34,40 @@ const PLANS: Array<{
 ]
 
 export function SettingsPage() {
+  const navigate = useNavigate()
+  const { currentUser, settings } = useBizFlow()
+
+  if (currentUser?.role !== 'ADMIN') {
+    return (
+      <section className="panel">
+        <div className="page-toolbar">
+          <div>
+            <h3>Administrator Access Required</h3>
+            <p className="subtle-inline-text">
+              Business settings, team accounts, and billing plans can only be managed by an administrator.
+            </p>
+          </div>
+          <button type="button" className="primary-btn" onClick={() => navigate('/')}>
+            Back to Dashboard
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  const settingsKey = `${currentUser.businessId}:${settings.businessName}:${settings.adminName}:${settings.adminRole}:${settings.adminEmail}:${settings.lowStockThreshold}`
+  return <SettingsPageContent key={settingsKey} />
+}
+
+function SettingsPageContent() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const { settings, updateSettings, resetDemoData } = useBizFlow()
+  const { currentUser, settings, updateSettings, resetDemoData } = useBizFlow()
 
   const tabParam = searchParams.get('tab')
   const activeTab: SettingsTab =
-    tabParam === 'alerts' || tabParam === 'billing' ? tabParam : 'profile'
+    tabParam === 'alerts' || tabParam === 'billing' || tabParam === 'team'
+      ? tabParam
+      : 'profile'
 
   const [businessName, setBusinessName] = useState(settings.businessName)
   const [adminName, setAdminName] = useState(settings.adminName)
@@ -50,6 +79,38 @@ export function SettingsPage() {
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+
+  const [teamUsers, setTeamUsers] = useState<AuthUser[]>([])
+  const [hasLoadedTeam, setHasLoadedTeam] = useState(false)
+  const [memberName, setMemberName] = useState('')
+  const [memberEmail, setMemberEmail] = useState('')
+  const [memberPassword, setMemberPassword] = useState('')
+  const [memberRole, setMemberRole] = useState<AuthRole>('STAFF')
+
+  const isLoadingTeam = activeTab === 'team' && !hasLoadedTeam
+
+  useEffect(() => {
+    if (activeTab !== 'team' || currentUser?.role !== 'ADMIN') return
+    let active = true
+    void fetchUsersApi()
+      .then((rows) => {
+        if (active) {
+          setTeamUsers(rows)
+          setHasLoadedTeam(true)
+        }
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          setErrorMessage(
+            err instanceof Error ? err.message : 'Unable to load team accounts.'
+          )
+          setHasLoadedTeam(true)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [activeTab, currentUser?.role])
 
   const switchTab = (tab: SettingsTab) => {
     setSearchParams({ tab })
@@ -121,6 +182,32 @@ export function SettingsPage() {
     }
   }
 
+  const handleCreateTeamUser = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setIsSaving(true)
+    setErrorMessage(null)
+    try {
+      const created = await createUserApi({
+        name: memberName.trim(),
+        email: memberEmail.trim(),
+        password: memberPassword,
+        role: memberRole,
+      })
+      setTeamUsers((prev) => [...prev, created])
+      setMemberName('')
+      setMemberEmail('')
+      setMemberPassword('')
+      setMemberRole('STAFF')
+      showToast(`Created ${created.role} account for ${created.email}.`)
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to create team user.'
+      )
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
   return (
     <section className="panel">
       <div className="page-toolbar">
@@ -131,6 +218,13 @@ export function SettingsPage() {
             onClick={() => switchTab('profile')}
           >
             Business Profile
+          </button>
+          <button
+            type="button"
+            className={`tab-pill${activeTab === 'team' ? ' active' : ''}`}
+            onClick={() => switchTab('team')}
+          >
+            Team Accounts
           </button>
           <button
             type="button"
@@ -257,16 +351,130 @@ export function SettingsPage() {
               <button type="submit" className="primary-btn" disabled={isSaving}>
                 {isSaving ? 'Saving...' : 'Save Preferences'}
               </button>
-              <button
-                type="button"
-                className="secondary-btn"
-                disabled={isSaving}
-                onClick={handleReset}
-              >
-                Reset Demo Data
+              {!import.meta.env.PROD && (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={isSaving}
+                  onClick={handleReset}
+                >
+                  Reset Demo Data
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {activeTab === 'team' && (
+        <div className="settings-alerts-wrap">
+          <form className="settings-form" onSubmit={handleCreateTeamUser}>
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="team-name">Full Name</label>
+                <input
+                  id="team-name"
+                  type="text"
+                  className="form-input"
+                  placeholder="e.g. Meera Staff"
+                  value={memberName}
+                  onChange={(e) => setMemberName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="team-email">Work Email</label>
+                <input
+                  id="team-email"
+                  type="email"
+                  className="form-input"
+                  placeholder="staff@company.com"
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="team-password">Temporary Password</label>
+                <input
+                  id="team-password"
+                  type="password"
+                  className="form-input"
+                  placeholder="Minimum 8 characters"
+                  value={memberPassword}
+                  onChange={(e) => setMemberPassword(e.target.value)}
+                  minLength={8}
+                  required
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="team-role">Role</label>
+                <select
+                  id="team-role"
+                  className="form-select full-width"
+                  value={memberRole}
+                  onChange={(e) => setMemberRole(e.target.value as AuthRole)}
+                >
+                  <option value="STAFF">STAFF</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="settings-actions">
+              <button type="submit" className="primary-btn" disabled={isSaving}>
+                {isSaving ? 'Creating...' : '+ Add Team Account'}
               </button>
             </div>
           </form>
+
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>NAME</th>
+                  <th>EMAIL</th>
+                  <th>ROLE</th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoadingTeam ? (
+                  <tr>
+                    <td colSpan={3} className="empty-table-cell">
+                      Loading business user accounts...
+                    </td>
+                  </tr>
+                ) : teamUsers.length === 0 ? (
+                  <tr>
+                    <td colSpan={3} className="empty-table-cell">
+                      No user accounts found.
+                    </td>
+                  </tr>
+                ) : (
+                  teamUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td>
+                        <strong>{u.name}</strong>
+                      </td>
+                      <td>{u.email}</td>
+                      <td>
+                        <span
+                          className={`status ${
+                            u.role === 'ADMIN' ? 'completed' : 'processing'
+                          }`}
+                        >
+                          {u.role}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

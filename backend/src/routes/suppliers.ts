@@ -1,7 +1,9 @@
 import { Router } from 'express'
+import { UserRole } from '@prisma/client'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
 import { prisma } from '../lib/prisma.js'
 import { serializeSupplier } from '../lib/serializers.js'
+import { requireBusinessId, requireRole } from '../middleware/auth.js'
 
 export const suppliersRouter = Router()
 
@@ -23,8 +25,10 @@ function validateSupplierPayload(body: Record<string, unknown>) {
 
 suppliersRouter.get(
   '/',
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const rows = await prisma.supplier.findMany({
+      where: { businessId },
       orderBy: { createdAt: 'desc' },
     })
     res.json(rows.map(serializeSupplier))
@@ -34,8 +38,14 @@ suppliersRouter.get(
 suppliersRouter.post(
   '/',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const data = validateSupplierPayload(req.body ?? {})
-    const created = await prisma.supplier.create({ data })
+    const created = await prisma.supplier.create({
+      data: {
+        ...data,
+        businessId,
+      },
+    })
     res.status(201).json(serializeSupplier(created))
   })
 )
@@ -43,7 +53,16 @@ suppliersRouter.post(
 suppliersRouter.put(
   '/:id',
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const id = String(req.params.id)
+    const existing = await prisma.supplier.findFirst({
+      where: { id, businessId },
+      select: { id: true },
+    })
+    if (!existing) {
+      throw new HttpError(404, 'Supplier not found.')
+    }
+
     const data = validateSupplierPayload(req.body ?? {})
     const updated = await prisma.supplier.update({
       where: { id },
@@ -55,8 +74,17 @@ suppliersRouter.put(
 
 suppliersRouter.delete(
   '/:id',
+  requireRole(UserRole.ADMIN),
   asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
     const id = String(req.params.id)
+    const existing = await prisma.supplier.findFirst({
+      where: { id, businessId },
+      select: { id: true },
+    })
+    if (!existing) {
+      throw new HttpError(404, 'Supplier not found.')
+    }
     await prisma.supplier.delete({ where: { id } })
     res.status(204).send()
   })

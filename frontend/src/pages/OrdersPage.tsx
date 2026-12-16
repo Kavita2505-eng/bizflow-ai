@@ -6,8 +6,9 @@ import { formatINR } from '../data/initialData'
 import type { OrderStatus } from '../types/bizflow'
 
 export function OrdersPage() {
-  const { orders, products, customers, addOrder, updateOrderStatus, deleteOrder } =
+  const { currentUser, orders, products, customers, addOrder, updateOrderStatus, deleteOrder } =
     useBizFlow()
+  const isAdmin = currentUser?.role === 'ADMIN'
 
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All')
@@ -210,15 +211,19 @@ export function OrdersPage() {
                       </select>
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="action-btn delete-btn"
-                        onClick={() => {
-                          void deleteOrder(order.id)
-                        }}
-                      >
-                        Remove
-                      </button>
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          className="action-btn delete-btn"
+                          onClick={() => {
+                            void deleteOrder(order.id)
+                          }}
+                        >
+                          Remove
+                        </button>
+                      ) : (
+                        <span className="subtle-inline-text">—</span>
+                      )}
                     </td>
                   </tr>
                 ))

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
+  clearStoredAuthToken,
   createCustomerApi,
   createEmployeeApi,
   createOrderApi,
@@ -14,11 +15,20 @@ import {
   deleteProductApi,
   deletePurchaseOrderApi,
   deleteSupplierApi,
+  fetchAuthStatus,
   fetchBootstrap,
+  fetchCurrentUserApi,
   fetchProducts,
+  getStoredAuthToken,
+  loginApi,
+  logoutApi,
   markPurchaseOrderedApi,
   receivePurchaseGoodsApi,
+  registerBusinessApi,
   resetDemoDataApi,
+  setOnUnauthorizedHandler,
+  setStoredAuthToken,
+  setupAdminApi,
   updateCustomerApi,
   updateEmployeeApi,
   updateOrderStatusApi,
@@ -29,6 +39,7 @@ import {
 } from '../api/bizflowApi'
 import { INITIAL_SETTINGS } from '../data/initialData'
 import type {
+  AuthUser,
   BusinessSettings,
   CompleteSaleInput,
   CompleteSaleResult,
@@ -71,9 +82,17 @@ const EMPTY_STATE: WorkspaceState = {
 }
 
 export function BizFlowProvider({ children }: { children: ReactNode }) {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
+  const [isAuthChecking, setIsAuthChecking] = useState(true)
+  const [setupRequired, setSetupRequired] = useState(false)
+  const [authNotice, setAuthNotice] = useState<string | null>(null)
   const [state, setState] = useState<WorkspaceState>(EMPTY_STATE)
-  const [isLoading, setIsLoading] = useState(true)
+  const [isLoading, setIsLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+
+  const clearAuthNotice = useCallback(() => {
+    setAuthNotice(null)
+  }, [])
 
   const reloadData = useCallback(async () => {
     setIsLoading(true)
@@ -93,28 +112,131 @@ export function BizFlowProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    setOnUnauthorizedHandler((msg) => {
+      setCurrentUser(null)
+      setState(EMPTY_STATE)
+      setLoadError(null)
+      setIsLoading(false)
+      setAuthNotice(
+        msg || 'Your session has expired or been signed out. Please sign in again.'
+      )
+      void fetchAuthStatus()
+        .then((res) => setSetupRequired(res.setupRequired))
+        .catch(() => {})
+    })
+    return () => setOnUnauthorizedHandler(null)
+  }, [])
+
+  useEffect(() => {
     let active = true
-    fetchBootstrap()
-      .then((data) => {
+    const initAuthAndWorkspace = async () => {
+      const token = getStoredAuthToken()
+      if (token) {
+        try {
+          const [{ user }, data] = await Promise.all([
+            fetchCurrentUserApi(),
+            fetchBootstrap(),
+          ])
+          if (!active) return
+          setCurrentUser(user)
+          setSetupRequired(false)
+          setAuthNotice(null)
+          setState(data)
+          setLoadError(null)
+          return
+        } catch {
+          clearStoredAuthToken()
+          if (!active) return
+          setCurrentUser(null)
+          setAuthNotice('Your previous session expired. Please sign in again.')
+        }
+      }
+
+      try {
+        const status = await fetchAuthStatus()
         if (!active) return
-        setState(data)
-        setLoadError(null)
-      })
-      .catch((err: unknown) => {
+        setSetupRequired(status.setupRequired)
+      } catch (err) {
         if (!active) return
         setLoadError(
           err instanceof Error
             ? err.message
             : 'Unable to connect to the BizFlow backend API.'
         )
-      })
-      .finally(() => {
-        if (active) setIsLoading(false)
-      })
+      }
+    }
+
+    void initAuthAndWorkspace().finally(() => {
+      if (active) setIsAuthChecking(false)
+    })
+
     return () => {
       active = false
     }
   }, [])
+
+  const login = async (email: string, password: string): Promise<void> => {
+    const res = await loginApi({ email, password })
+    setStoredAuthToken(res.token)
+    setCurrentUser(res.user)
+    setSetupRequired(false)
+    setAuthNotice(null)
+    await reloadData()
+  }
+
+  const setupAdmin = async (
+    name: string,
+    email: string,
+    password: string,
+    businessName?: string
+  ): Promise<void> => {
+    const res = await setupAdminApi({
+      name,
+      email,
+      password,
+      ...(businessName ? { businessName } : {}),
+    })
+    setStoredAuthToken(res.token)
+    setCurrentUser(res.user)
+    setSetupRequired(false)
+    setAuthNotice(null)
+    await reloadData()
+  }
+
+  const registerBusiness = async (
+    businessName: string,
+    name: string,
+    email: string,
+    password: string
+  ): Promise<void> => {
+    const res = await registerBusinessApi({ businessName, name, email, password })
+    setStoredAuthToken(res.token)
+    setCurrentUser(res.user)
+    setSetupRequired(false)
+    setAuthNotice(null)
+    await reloadData()
+  }
+
+  const logout = async (): Promise<void> => {
+    try {
+      if (getStoredAuthToken()) {
+        await logoutApi()
+      }
+    } catch {
+      // Proceed with local sign-out even if token was already expired
+    }
+    clearStoredAuthToken()
+    setCurrentUser(null)
+    setState(EMPTY_STATE)
+    setLoadError(null)
+    setAuthNotice(null)
+    try {
+      const status = await fetchAuthStatus()
+      setSetupRequired(status.setupRequired)
+    } catch {
+      setSetupRequired(false)
+    }
+  }
 
   const addProduct = async (product: Omit<Product, 'id'>): Promise<Product> => {
     const created = await createProductApi(product)
@@ -149,12 +271,17 @@ export function BizFlowProvider({ children }: { children: ReactNode }) {
     input: CompleteSaleInput
   ): Promise<CompleteSaleResult> => {
     try {
-      const sale = await createSaleApi(input)
+      const { updatedCustomer, ...sale } = await createSaleApi(input)
       const latestProducts = await fetchProducts()
       setState((prev) => ({
         ...prev,
         products: latestProducts,
         sales: [sale, ...prev.sales],
+        customers: updatedCustomer
+          ? prev.customers.map((c) =>
+              c.id === updatedCustomer.id ? updatedCustomer : c
+            )
+          : prev.customers,
       }))
       return { ok: true, sale }
     } catch (err) {
@@ -385,6 +512,15 @@ export function BizFlowProvider({ children }: { children: ReactNode }) {
   return (
     <BizFlowContext.Provider
       value={{
+        currentUser,
+        isAuthChecking,
+        setupRequired,
+        authNotice,
+        clearAuthNotice,
+        login,
+        setupAdmin,
+        registerBusiness,
+        logout,
         products: state.products,
         orders: state.orders,
         sales: state.sales,
