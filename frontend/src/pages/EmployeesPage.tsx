@@ -33,6 +33,7 @@ export function EmployeesPage() {
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null)
   const [formState, setFormState] = useState<EmployeeFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const filteredEmployees = useMemo(() => {
@@ -165,6 +166,18 @@ export function EmployeesPage() {
       </section>
 
       <section className="panel">
+        {actionError && (
+          <div className="form-error api-status-banner" role="alert">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         <div className="page-toolbar">
           <div className="toolbar-filters">
             <input
@@ -229,13 +242,20 @@ export function EmployeesPage() {
                           emp.status === 'Active' ? 'completed' : 'pending'
                         }`}
                         onClick={() => {
+                          setActionError(null)
                           void updateEmployee(emp.id, {
                             name: emp.name,
                             role: emp.role,
                             department: emp.department,
                             email: emp.email,
                             status: emp.status === 'Active' ? 'On Leave' : 'Active',
-                          })
+                          }).catch((err: unknown) =>
+                            setActionError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Unable to update employee status.'
+                            )
+                          )
                         }}
                         title="Click to toggle status"
                       >
@@ -255,7 +275,14 @@ export function EmployeesPage() {
                           type="button"
                           className="action-btn delete-btn"
                           onClick={() => {
-                            void deleteEmployee(emp.id)
+                            setActionError(null)
+                            void deleteEmployee(emp.id).catch((err: unknown) =>
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to remove employee.'
+                              )
+                            )
                           }}
                         >
                           Delete

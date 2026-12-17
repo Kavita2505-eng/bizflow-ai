@@ -469,7 +469,7 @@ export function PurchasesPage() {
             <div className="stat-icon">🏭</div>
           </div>
           <h2>{suppliers.length}</h2>
-          <p>Registered local vendors</p>
+          <p>Registered suppliers</p>
         </article>
         <article className="stat-card">
           <div className="stat-top">

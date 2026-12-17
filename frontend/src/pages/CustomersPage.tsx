@@ -33,6 +33,7 @@ export function CustomersPage() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
   const [formState, setFormState] = useState<CustomerFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const filteredCustomers = useMemo(() => {
@@ -159,6 +160,18 @@ export function CustomersPage() {
       </section>
 
       <section className="panel">
+        {actionError && (
+          <div className="form-error api-status-banner" role="alert">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         <div className="page-toolbar">
           <div className="toolbar-filters">
             <input
@@ -247,7 +260,15 @@ export function CustomersPage() {
                             type="button"
                             className="action-btn delete-btn"
                             onClick={() => {
-                              void deleteCustomer(customer.id)
+                              setActionError(null)
+                              void deleteCustomer(customer.id).catch(
+                                (err: unknown) =>
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Unable to delete customer.'
+                                  )
+                              )
                             }}
                           >
                             Delete

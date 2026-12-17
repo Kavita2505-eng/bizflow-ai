@@ -4,21 +4,41 @@ import { formatINR } from '../data/initialData'
 
 type ReportRange = '7d' | '30d' | '90d'
 
+function isWithinDays(dateStr: string, days: number): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return true
+  const [y, m, d] = dateStr.split('-').map(Number)
+  const target = new Date(y, m - 1, d).getTime()
+  if (Number.isNaN(target)) return true
+  const now = new Date()
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const diffDays = (todayMidnight - target) / (1000 * 60 * 60 * 24)
+  return diffDays <= days
+}
+
 export function ReportsPage() {
-  const { products, orders, customers, settings } = useBizFlow()
+  const { products, orders, sales, customers, settings } = useBizFlow()
   const [range, setRange] = useState<ReportRange>('30d')
   const [exportNotice, setExportNotice] = useState<string | null>(null)
 
-  const multiplier = range === '7d' ? 1 : range === '30d' ? 4 : 11
+  const windowDays = range === '7d' ? 7 : range === '30d' ? 30 : 90
 
   const metrics = useMemo(() => {
-    const baseRevenue = orders.reduce((sum, o) => sum + o.amount, 0)
-    const revenue = baseRevenue * multiplier
-    const avgOrderValue =
-      orders.length > 0 ? Math.round(baseRevenue / orders.length) : 0
-    const completedOrders = orders.filter((o) => o.status === 'Completed').length
+    const windowOrders = orders.filter((o) => isWithinDays(o.date, windowDays))
+    const windowSales = sales.filter((s) => isWithinDays(s.date, windowDays))
+
+    const ordersRevenue = windowOrders.reduce((sum, o) => sum + o.amount, 0)
+    const posRevenue = windowSales.reduce((sum, s) => sum + s.totalAmount, 0)
+    const revenue = ordersRevenue + posRevenue
+    const totalTransactions = windowOrders.length + windowSales.length
+
+    const avgTicketValue =
+      totalTransactions > 0 ? Math.round(revenue / totalTransactions) : 0
+    const completedOrders = windowOrders.filter((o) => o.status === 'Completed').length
+    const completedTotal = completedOrders + windowSales.length
     const fulfillmentRate =
-      orders.length > 0 ? Math.round((completedOrders / orders.length) * 100) : 0
+      totalTransactions > 0
+        ? Math.round((completedTotal / totalTransactions) * 100)
+        : 0
     const stockValuation = products.reduce(
       (sum, p) => sum + p.price * p.stock,
       0
@@ -26,11 +46,16 @@ export function ReportsPage() {
 
     return {
       revenue,
-      avgOrderValue,
+      ordersRevenue,
+      posRevenue,
+      totalTransactions,
+      windowOrdersCount: windowOrders.length,
+      windowSalesCount: windowSales.length,
+      avgTicketValue,
       fulfillmentRate,
       stockValuation,
     }
-  }, [orders, products, multiplier])
+  }, [orders, sales, products, windowDays])
 
   const categoryBreakdown = useMemo(() => {
     const totals = new Map<string, { value: number; units: number; skus: number }>()
@@ -58,8 +83,10 @@ export function ReportsPage() {
       ['Section', 'Metric', 'Value'],
       ['Business', 'Name', settings.businessName],
       ['Period', 'Range', range],
-      ['KPI', 'Projected Revenue (INR)', String(metrics.revenue)],
-      ['KPI', 'Average Order Value (INR)', String(metrics.avgOrderValue)],
+      ['KPI', 'Period Revenue (INR)', String(metrics.revenue)],
+      ['KPI', 'POS Revenue (INR)', String(metrics.posRevenue)],
+      ['KPI', 'Orders Revenue (INR)', String(metrics.ordersRevenue)],
+      ['KPI', 'Average Ticket Value (INR)', String(metrics.avgTicketValue)],
       ['KPI', 'Fulfillment Rate (%)', String(metrics.fulfillmentRate)],
       ['KPI', 'Stock Valuation (INR)', String(metrics.stockValuation)],
       ['KPI', 'Total Customers', String(customers.length)],
@@ -136,15 +163,17 @@ export function ReportsPage() {
             <div className="stat-icon">₹</div>
           </div>
           <h2>{formatINR(metrics.revenue)}</h2>
-          <p>Based on {range.toUpperCase()} window</p>
+          <p>
+            {metrics.windowSalesCount} POS · {metrics.windowOrdersCount} Orders ({range.toUpperCase()})
+          </p>
         </article>
         <article className="stat-card">
           <div className="stat-top">
-            <span>Avg Order Value</span>
+            <span>Avg Transaction Value</span>
             <div className="stat-icon">▤</div>
           </div>
-          <h2>{formatINR(metrics.avgOrderValue)}</h2>
-          <p>Across {orders.length} orders</p>
+          <h2>{formatINR(metrics.avgTicketValue)}</h2>
+          <p>Across {metrics.totalTransactions} transactions</p>
         </article>
         <article className="stat-card">
           <div className="stat-top">
@@ -152,7 +181,7 @@ export function ReportsPage() {
             <div className="stat-icon">✓</div>
           </div>
           <h2>{metrics.fulfillmentRate}%</h2>
-          <p>Orders completed</p>
+          <p>Completed orders &amp; POS sales</p>
         </article>
         <article className="stat-card">
           <div className="stat-top">
@@ -174,22 +203,26 @@ export function ReportsPage() {
           </div>
 
           <div className="category-bars">
-            {categoryBreakdown.map((item) => (
-              <div key={item.category} className="category-bar-row">
-                <div className="category-bar-header">
-                  <strong>{item.category}</strong>
-                  <span>
-                    {formatINR(item.value)} ({item.units} units · {item.skus} SKUs)
-                  </span>
+            {categoryBreakdown.length === 0 ? (
+              <p className="empty-hint">No inventory categories recorded yet.</p>
+            ) : (
+              categoryBreakdown.map((item) => (
+                <div key={item.category} className="category-bar-row">
+                  <div className="category-bar-header">
+                    <strong>{item.category}</strong>
+                    <span>
+                      {formatINR(item.value)} ({item.units} units · {item.skus} SKUs)
+                    </span>
+                  </div>
+                  <div className="progress-track">
+                    <div
+                      className="progress-fill"
+                      style={{ width: `${item.percent}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="progress-track">
-                  <div
-                    className="progress-fill"
-                    style={{ width: `${item.percent}%` }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </article>
 

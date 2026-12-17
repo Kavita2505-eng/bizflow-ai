@@ -54,7 +54,7 @@ export function SalesHistorySection() {
             <div className="stat-icon">🧾</div>
           </div>
           <h2>{sales.length}</h2>
-          <p>Recorded local transactions</p>
+          <p>Saved in PostgreSQL</p>
         </article>
         <article className="stat-card">
           <div className="stat-top">

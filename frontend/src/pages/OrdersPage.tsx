@@ -19,6 +19,7 @@ export function OrdersPage() {
   const [quantity, setQuantity] = useState('1')
   const [status, setStatus] = useState<OrderStatus>('Pending')
   const [formError, setFormError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const filteredOrders = useMemo(() => {
@@ -132,6 +133,18 @@ export function OrdersPage() {
       </section>
 
       <section className="panel">
+        {actionError && (
+          <div className="form-error api-status-banner" role="alert">
+            <span>{actionError}</span>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         <div className="page-toolbar">
           <div className="toolbar-filters">
             <input
@@ -198,9 +211,16 @@ export function OrdersPage() {
                         className={`status-select ${order.status.toLowerCase()}`}
                         value={order.status}
                         onChange={(e) => {
+                          setActionError(null)
                           void updateOrderStatus(
                             order.id,
                             e.target.value as OrderStatus
+                          ).catch((err: unknown) =>
+                            setActionError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Unable to update order status.'
+                            )
                           )
                         }}
                         aria-label={`Change status for ${order.id}`}
@@ -216,7 +236,14 @@ export function OrdersPage() {
                           type="button"
                           className="action-btn delete-btn"
                           onClick={() => {
-                            void deleteOrder(order.id)
+                            setActionError(null)
+                            void deleteOrder(order.id).catch((err: unknown) =>
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Unable to delete order.'
+                              )
+                            )
                           }}
                         >
                           Remove

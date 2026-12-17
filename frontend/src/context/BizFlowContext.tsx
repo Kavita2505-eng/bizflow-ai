@@ -502,6 +502,11 @@ export function BizFlowProvider({ children }: { children: ReactNode }) {
       ...prev,
       settings: updated,
     }))
+    setCurrentUser((prev) =>
+      prev && updated.businessName && prev.businessName !== updated.businessName
+        ? { ...prev, businessName: updated.businessName }
+        : prev
+    )
   }
 
   const resetDemoData = async (): Promise<void> => {

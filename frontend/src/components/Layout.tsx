@@ -87,6 +87,7 @@ export function Layout() {
   const [searchQuery, setSearchQuery] = useState('')
   const [isNotifOpen, setIsNotifOpen] = useState(false)
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false)
+  const [isTopMenuOpen, setIsTopMenuOpen] = useState(false)
 
   const isAdmin = currentUser?.role === 'ADMIN'
 
@@ -502,20 +503,71 @@ export function Layout() {
               )}
             </div>
 
+            <div className="topbar-account-wrapper">
+              <button
+                type="button"
+                className="top-avatar top-avatar-btn"
+                onClick={() => {
+                  if (isAdmin) {
+                    setIsTopMenuOpen(false)
+                    navigate('/settings')
+                  } else {
+                    setIsNotifOpen(false)
+                    setIsTopMenuOpen((prev) => !prev)
+                  }
+                }}
+                aria-expanded={!isAdmin ? isTopMenuOpen : undefined}
+                title={isAdmin ? 'Open Profile & Settings' : 'Open Account Menu'}
+                aria-label={isAdmin ? 'Open Profile & Settings' : 'Open Account Menu'}
+              >
+                {initials}
+              </button>
+
+              {!isAdmin && isTopMenuOpen && (
+                <div className="topbar-account-popover" role="menu">
+                  <div className="topbar-account-meta">
+                    <strong>{currentUser?.name ?? 'Staff Member'}</strong>
+                    <small>{currentUser?.role ?? 'STAFF'}</small>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsTopMenuOpen(false)
+                      navigate('/assistant')
+                    }}
+                  >
+                    ✧ Ask AI Assistant
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsTopMenuOpen(false)
+                      navigate('/reports')
+                    }}
+                  >
+                    ▥ View Reports
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsTopMenuOpen(false)
+                      void logout()
+                    }}
+                  >
+                    ↪ Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              className="top-avatar top-avatar-btn"
+              className="secondary-btn mobile-signout-btn"
               onClick={() => {
-                if (isAdmin) {
-                  navigate('/settings')
-                } else {
-                  setIsProfileMenuOpen((prev) => !prev)
-                }
+                void logout()
               }}
-              title={isAdmin ? 'Open Profile & Settings' : 'Open Account Menu'}
-              aria-label={isAdmin ? 'Open Profile & Settings' : 'Open Account Menu'}
             >
-              {initials}
+              Sign Out
             </button>
           </div>
         </header>

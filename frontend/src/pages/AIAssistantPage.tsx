@@ -14,7 +14,8 @@ const QUICK_PROMPTS = [
 
 export function AIAssistantPage() {
   const navigate = useNavigate()
-  const { products, orders, customers, employees, settings } = useBizFlow()
+  const { currentUser, products, orders, sales, customers, employees, settings } =
+    useBizFlow()
 
   const lowStock = useMemo(
     () => products.filter((p) => p.stock < settings.lowStockThreshold),
@@ -22,8 +23,10 @@ export function AIAssistantPage() {
   )
 
   const totalOrderRevenue = useMemo(
-    () => orders.reduce((sum, o) => sum + o.amount, 0),
-    [orders]
+    () =>
+      orders.reduce((sum, o) => sum + o.amount, 0) +
+      sales.reduce((sum, s) => sum + s.totalAmount, 0),
+    [orders, sales]
   )
 
   const inventoryValue = useMemo(
@@ -35,7 +38,7 @@ export function AIAssistantPage() {
     {
       id: 'msg-welcome',
       sender: 'assistant',
-      text: `Hello! I'm BizFlow AI. I'm tracking ${products.length} products, ${orders.length} recent orders, and ${customers.length} customers. Ask me anything about restocking, revenue, or team operations.`,
+      text: `Hello! I'm BizFlow AI. I'm tracking ${products.length} products, ${orders.length} orders, ${sales.length} POS sales, and ${customers.length} customers. Ask me anything about restocking, revenue, or operations.`,
       timestamp: 'Just now',
     },
   ])
@@ -58,7 +61,7 @@ export function AIAssistantPage() {
     if (q.includes('revenue') || q.includes('order') || q.includes('sales')) {
       const completed = orders.filter((o) => o.status === 'Completed').length
       const pending = orders.filter((o) => o.status !== 'Completed').length
-      return `Your tracked orders total ${formatINR(totalOrderRevenue)} across ${orders.length} orders (${completed} completed, ${pending} pending or processing).`
+      return `Your tracked transactions total ${formatINR(totalOrderRevenue)} across ${orders.length} orders (${completed} completed, ${pending} pending/processing) and ${sales.length} POS sales.`
     }
 
     if (q.includes('customer') || q.includes('vip')) {
@@ -81,7 +84,11 @@ export function AIAssistantPage() {
       return `Your total inventory valuation is ${formatINR(inventoryValue)} across ${products.length} SKUs. Breakdown: ${breakdown}.`
     }
 
-    return `Snapshot for ${settings.businessName}: ${products.length} products worth ${formatINR(inventoryValue)}, ${orders.length} orders totaling ${formatINR(totalOrderRevenue)}, ${customers.length} customers, and ${employees.filter((e) => e.status === 'Active').length} active team members. Try asking about restocking, revenue, or VIP customers!`
+    const teamSnippet =
+      currentUser?.role === 'ADMIN'
+        ? `, and ${employees.filter((e) => e.status === 'Active').length} active employees`
+        : ''
+    return `Snapshot for ${settings.businessName}: ${products.length} products worth ${formatINR(inventoryValue)}, ${orders.length + sales.length} transactions totaling ${formatINR(totalOrderRevenue)}, ${customers.length} customers${teamSnippet}. Try asking about restocking, revenue, or VIP customers!`
   }
 
   const sendPrompt = (text: string) => {

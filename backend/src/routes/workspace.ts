@@ -4,6 +4,7 @@ import {
   EmployeeStatus,
   OrderStatus,
   PlanTier,
+  Prisma,
   UserRole,
 } from '@prisma/client'
 import { env } from '../config/env.js'
@@ -251,7 +252,7 @@ workspaceRouter.post(
     const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as Record<string, unknown>
     const name = typeof body.name === 'string' ? body.name.trim() : ''
-    const email = typeof body.email === 'string' ? body.email.trim() : ''
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
     const phone =
       typeof body.phone === 'string' && body.phone.trim()
         ? body.phone.trim()
@@ -274,18 +275,36 @@ workspaceRouter.post(
       )
     }
 
-    const created = await prisma.customer.create({
-      data: {
-        businessId,
-        name,
-        email,
-        phone,
-        segment: mapSegment(body.segment),
-        ordersCount: Math.trunc(ordersCount),
-        totalSpent: roundMoney(totalSpent),
-      },
+    const duplicate = await prisma.customer.findFirst({
+      where: { businessId, email: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
     })
-    res.status(201).json(serializeCustomer(created))
+    if (duplicate) {
+      throw new HttpError(409, `Customer with email "${email}" already exists.`)
+    }
+
+    try {
+      const created = await prisma.customer.create({
+        data: {
+          businessId,
+          name,
+          email,
+          phone,
+          segment: mapSegment(body.segment),
+          ordersCount: Math.trunc(ordersCount),
+          totalSpent: roundMoney(totalSpent),
+        },
+      })
+      res.status(201).json(serializeCustomer(created))
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new HttpError(409, `Customer with email "${email}" already exists.`)
+      }
+      throw err
+    }
   })
 )
 
@@ -302,7 +321,7 @@ workspaceRouter.put(
 
     const body = (req.body ?? {}) as Record<string, unknown>
     const name = typeof body.name === 'string' ? body.name.trim() : ''
-    const email = typeof body.email === 'string' ? body.email.trim() : ''
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
     const phone =
       typeof body.phone === 'string' && body.phone.trim()
         ? body.phone.trim()
@@ -314,18 +333,40 @@ workspaceRouter.put(
       throw new HttpError(400, 'Customer name and email are required.')
     }
 
-    const updated = await prisma.customer.update({
-      where: { id },
-      data: {
-        name,
-        email,
-        phone,
-        segment: mapSegment(body.segment),
-        ordersCount: Math.max(0, Math.trunc(ordersCount)),
-        totalSpent: Math.max(0, roundMoney(totalSpent)),
+    const duplicate = await prisma.customer.findFirst({
+      where: {
+        businessId,
+        email: { equals: email, mode: 'insensitive' },
+        NOT: { id },
       },
+      select: { id: true },
     })
-    res.json(serializeCustomer(updated))
+    if (duplicate) {
+      throw new HttpError(409, `Customer with email "${email}" already exists.`)
+    }
+
+    try {
+      const updated = await prisma.customer.update({
+        where: { id },
+        data: {
+          name,
+          email,
+          phone,
+          segment: mapSegment(body.segment),
+          ordersCount: Math.max(0, Math.trunc(ordersCount)),
+          totalSpent: Math.max(0, roundMoney(totalSpent)),
+        },
+      })
+      res.json(serializeCustomer(updated))
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new HttpError(409, `Customer with email "${email}" already exists.`)
+      }
+      throw err
+    }
   })
 )
 
@@ -472,38 +513,52 @@ workspaceRouter.put(
   asyncHandler(async (req, res) => {
     const businessId = requireBusinessId(req)
     const body = (req.body ?? {}) as Record<string, unknown>
-    const updated = await prisma.businessSettings.upsert({
-      where: { businessId },
-      update: {
-        ...(typeof body.businessName === 'string'
-          ? { businessName: body.businessName.trim() }
-          : {}),
-        ...(typeof body.adminName === 'string'
-          ? { adminName: body.adminName.trim() }
-          : {}),
-        ...(typeof body.adminRole === 'string'
-          ? { adminRole: body.adminRole.trim() }
-          : {}),
-        ...(typeof body.adminEmail === 'string'
-          ? { adminEmail: body.adminEmail.trim() }
-          : {}),
-        ...(body.lowStockThreshold !== undefined
-          ? {
-              lowStockThreshold: Math.max(
-                1,
-                Math.trunc(Number(body.lowStockThreshold) || 10)
-              ),
-            }
-          : {}),
-        ...(typeof body.lowStockAlertsEnabled === 'boolean'
-          ? { lowStockAlertsEnabled: body.lowStockAlertsEnabled }
-          : {}),
-        ...(typeof body.emailDigestEnabled === 'boolean'
-          ? { emailDigestEnabled: body.emailDigestEnabled }
-          : {}),
-        ...(body.plan !== undefined ? { plan: mapPlanTier(body.plan) } : {}),
-      },
-      create: { businessId },
+    const trimmedBusinessName =
+      typeof body.businessName === 'string' && body.businessName.trim()
+        ? body.businessName.trim()
+        : undefined
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (trimmedBusinessName) {
+        await tx.business.update({
+          where: { id: businessId },
+          data: { name: trimmedBusinessName },
+        })
+      }
+      return tx.businessSettings.upsert({
+        where: { businessId },
+        update: {
+          ...(trimmedBusinessName ? { businessName: trimmedBusinessName } : {}),
+          ...(typeof body.adminName === 'string'
+            ? { adminName: body.adminName.trim() }
+            : {}),
+          ...(typeof body.adminRole === 'string'
+            ? { adminRole: body.adminRole.trim() }
+            : {}),
+          ...(typeof body.adminEmail === 'string'
+            ? { adminEmail: body.adminEmail.trim() }
+            : {}),
+          ...(body.lowStockThreshold !== undefined
+            ? {
+                lowStockThreshold: Math.max(
+                  1,
+                  Math.trunc(Number(body.lowStockThreshold) || 10)
+                ),
+              }
+            : {}),
+          ...(typeof body.lowStockAlertsEnabled === 'boolean'
+            ? { lowStockAlertsEnabled: body.lowStockAlertsEnabled }
+            : {}),
+          ...(typeof body.emailDigestEnabled === 'boolean'
+            ? { emailDigestEnabled: body.emailDigestEnabled }
+            : {}),
+          ...(body.plan !== undefined ? { plan: mapPlanTier(body.plan) } : {}),
+        },
+        create: {
+          businessId,
+          ...(trimmedBusinessName ? { businessName: trimmedBusinessName } : {}),
+        },
+      })
     })
     res.json(serializeSettings(updated))
   })

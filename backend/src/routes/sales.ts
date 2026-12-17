@@ -257,7 +257,7 @@ salesRouter.post(
 
           const customer = resolvedCustomerId
             ? await tx.customer.update({
-                where: { id: resolvedCustomerId },
+                where: { id: resolvedCustomerId, businessId },
                 data: {
                   ordersCount: { increment: 1 },
                   totalSpent: { increment: subtotal },
