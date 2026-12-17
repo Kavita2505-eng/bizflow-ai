@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { askAIAssistantApi } from '../api/bizflowApi'
 import { useBizFlow } from '../context/bizFlowStore'
 import { formatINR } from '../data/initialData'
 import type { ChatMessage } from '../types/bizflow'
@@ -43,6 +44,8 @@ export function AIAssistantPage() {
     },
   ])
   const [input, setInput] = useState('')
+  const [isSending, setIsSending] = useState(false)
+  const [assistantNotice, setAssistantNotice] = useState<string | null>(null)
   const msgIdRef = useRef(1)
 
   const buildReply = (promptText: string): string => {
@@ -91,9 +94,9 @@ export function AIAssistantPage() {
     return `Snapshot for ${settings.businessName}: ${products.length} products worth ${formatINR(inventoryValue)}, ${orders.length + sales.length} transactions totaling ${formatINR(totalOrderRevenue)}, ${customers.length} customers${teamSnippet}. Try asking about restocking, revenue, or VIP customers!`
   }
 
-  const sendPrompt = (text: string) => {
+  const sendPrompt = async (text: string) => {
     const trimmed = text.trim()
-    if (!trimmed) return
+    if (!trimmed || isSending) return
 
     const now = new Date().toLocaleTimeString([], {
       hour: '2-digit',
@@ -110,20 +113,59 @@ export function AIAssistantPage() {
       timestamp: now,
     }
 
-    const assistantMsg: ChatMessage = {
-      id: aiId,
-      sender: 'assistant',
-      text: buildReply(trimmed),
-      timestamp: now,
-    }
+    const recentHistory = messages
+      .filter((msg) => msg.id !== 'msg-welcome')
+      .slice(-6)
+      .map((msg) => ({
+        role: msg.sender === 'assistant' ? ('assistant' as const) : ('user' as const),
+        content: msg.text,
+      }))
 
-    setMessages((prev) => [...prev, userMsg, assistantMsg])
+    setMessages((prev) => [...prev, userMsg])
     setInput('')
+    setAssistantNotice(null)
+    setIsSending(true)
+
+    try {
+      const response = await askAIAssistantApi(trimmed, recentHistory)
+      const assistantMsg: ChatMessage = {
+        id: aiId,
+        sender: 'assistant',
+        text: response.reply,
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        model: response.model,
+        provider: response.provider,
+      }
+      setMessages((prev) => [...prev, assistantMsg])
+    } catch (err) {
+      setAssistantNotice(
+        err instanceof Error
+          ? `${err.message} Switched to offline workspace summary.`
+          : 'AI service unavailable. Switched to offline workspace summary.'
+      )
+      const fallbackMsg: ChatMessage = {
+        id: aiId,
+        sender: 'assistant',
+        text: buildReply(trimmed),
+        timestamp: new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        model: 'bizflow-deterministic-fallback',
+        provider: 'local-fallback',
+      }
+      setMessages((prev) => [...prev, fallbackMsg])
+    } finally {
+      setIsSending(false)
+    }
   }
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    sendPrompt(input)
+    void sendPrompt(input)
   }
 
   return (
@@ -133,7 +175,7 @@ export function AIAssistantPage() {
           <div className="ai-symbol">✧</div>
           <div>
             <h3>BizFlow AI Copilot</h3>
-            <p>Live operational intelligence connected to your workspace data</p>
+            <p>Powered by OpenRouter with Nemotron priority &amp; Gemma fallback models</p>
           </div>
         </div>
 
@@ -143,12 +185,19 @@ export function AIAssistantPage() {
               key={prompt}
               type="button"
               className="prompt-chip"
-              onClick={() => sendPrompt(prompt)}
+              disabled={isSending}
+              onClick={() => void sendPrompt(prompt)}
             >
               {prompt}
             </button>
           ))}
         </div>
+
+        {assistantNotice && (
+          <div className="form-notice" role="status">
+            {assistantNotice}
+          </div>
+        )}
 
         <div className="chat-thread" aria-live="polite">
           {messages.map((msg) => (
@@ -156,10 +205,18 @@ export function AIAssistantPage() {
               key={msg.id}
               className={`chat-bubble ${msg.sender === 'user' ? 'user' : 'assistant'}`}
             >
-              <p>{msg.text}</p>
-              <small>{msg.timestamp}</small>
+              <p className="chat-message-text">{msg.text}</p>
+              <small>
+                {msg.timestamp}
+                {msg.model ? ` · ${msg.model}` : ''}
+              </small>
             </div>
           ))}
+          {isSending && (
+            <div className="chat-bubble assistant chat-bubble-thinking">
+              <p>Analyzing live business data...</p>
+            </div>
+          )}
         </div>
 
         <form className="chat-input-form" onSubmit={handleSubmit}>
@@ -169,9 +226,10 @@ export function AIAssistantPage() {
             placeholder="Ask BizFlow AI about inventory, orders, or customers..."
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            disabled={isSending}
           />
-          <button type="submit" className="primary-btn">
-            Send →
+          <button type="submit" className="primary-btn" disabled={isSending}>
+            {isSending ? 'Sending...' : 'Send →'}
           </button>
         </form>
       </article>

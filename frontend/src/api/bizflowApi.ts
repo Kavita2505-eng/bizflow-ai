@@ -377,3 +377,20 @@ export function resetDemoDataApi() {
     method: 'POST',
   })
 }
+
+export interface AIChatResponse {
+  reply: string
+  model: string
+  provider: 'openrouter' | 'local-fallback'
+  fallbackUsed: boolean
+}
+
+export function askAIAssistantApi(
+  prompt: string,
+  history: Array<{ role: 'user' | 'assistant'; content: string }> = []
+) {
+  return apiRequest<AIChatResponse>('/ai/chat', {
+    method: 'POST',
+    body: JSON.stringify({ prompt, history }),
+  })
+}

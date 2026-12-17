@@ -4,6 +4,7 @@ import { env } from './config/env.js'
 import { errorHandler } from './lib/httpError.js'
 import { requireAuth } from './middleware/auth.js'
 import { authRouter } from './routes/auth.js'
+import { aiRouter } from './routes/ai.js'
 import { productsRouter } from './routes/products.js'
 import { purchasesRouter } from './routes/purchases.js'
 import { salesRouter } from './routes/sales.js'
@@ -44,6 +45,7 @@ app.get('/api/health', (_req, res) => {
 })
 
 app.use('/api/auth', authRouter)
+app.use('/api/ai', requireAuth, aiRouter)
 app.use('/api/products', requireAuth, productsRouter)
 app.use('/api/sales', requireAuth, salesRouter)
 app.use('/api/suppliers', requireAuth, suppliersRouter)

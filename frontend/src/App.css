@@ -1324,6 +1324,15 @@ td {
   opacity: 0.7;
 }
 
+.chat-message-text {
+  white-space: pre-wrap;
+}
+
+.chat-bubble-thinking p {
+  color: #6d7288;
+  font-style: italic;
+}
+
 .chat-input-form {
   display: flex;
   gap: 10px;

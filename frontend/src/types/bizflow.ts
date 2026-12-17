@@ -75,6 +75,8 @@ export interface ChatMessage {
   sender: 'assistant' | 'user'
   text: string
   timestamp: string
+  model?: string
+  provider?: 'openrouter' | 'local-fallback'
 }
 
 export type PaymentMethod = 'Cash' | 'UPI' | 'Card'

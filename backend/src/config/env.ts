@@ -24,6 +24,9 @@ if (resolvedEnvPath) {
 const parsedPort = Number(process.env.PORT ?? 4000)
 const parsedJwtTtl = Number(process.env.JWT_EXPIRES_IN_SECONDS ?? 604800)
 
+const DEFAULT_OPENROUTER_MODELS =
+  'nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free'
+
 export const env = {
   port: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 4000,
   nodeEnv: process.env.NODE_ENV ?? 'development',
@@ -32,4 +35,9 @@ export const env = {
   jwtSecret: (process.env.JWT_SECRET ?? '').trim(),
   jwtExpiresInSeconds:
     Number.isFinite(parsedJwtTtl) && parsedJwtTtl > 0 ? parsedJwtTtl : 604800,
+  openRouterApiKey: (process.env.OPENROUTER_API_KEY ?? '').trim(),
+  openRouterModels: (process.env.OPENROUTER_MODELS ?? DEFAULT_OPENROUTER_MODELS)
+    .split(',')
+    .map((model) => model.trim())
+    .filter(Boolean),
 }
