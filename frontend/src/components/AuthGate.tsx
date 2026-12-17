@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { useBizFlow } from '../context/bizFlowStore'
+import { BrandMark } from './BrandMark'
 
 type AuthMode = 'login' | 'register' | 'setup'
 
@@ -30,10 +31,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       <div className="auth-gate-shell">
         <div className="panel auth-card">
           <div className="auth-brand">
-            <div className="brand-logo">B</div>
+            <BrandMark variant="light" size={44} className="brand-mark-svg" />
             <div>
               <h2>
-                BizFlow<span>AI</span>
+                BizFlow <span>AI</span>
               </h2>
               <small>Verifying your session...</small>
             </div>
@@ -79,6 +80,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       } else {
         await login(email.trim(), password)
       }
+      setSelectedMode('login')
       setPassword('')
     } catch (err) {
       setAuthError(
@@ -95,10 +97,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <div className="auth-gate-shell">
       <div className="panel auth-card">
         <div className="auth-brand">
-          <div className="brand-logo">B</div>
+          <BrandMark variant="light" size={44} className="brand-mark-svg" />
           <div>
             <h2>
-              BizFlow<span>AI</span>
+              BizFlow <span>AI</span>
             </h2>
             <small>Multi-Business SaaS Platform</small>
           </div>

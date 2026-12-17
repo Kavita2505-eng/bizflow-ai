@@ -1,0 +1,23 @@
+<svg width="320" height="80" viewBox="0 0 320 80" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BizFlow AI Logo (Dark)">
+  <defs>
+    <linearGradient id="bf-wf-dark" x1="18" y1="54" x2="54" y2="18" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8272EF"/>
+      <stop offset="1" stop-color="#C3B8FF"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(8, 10) scale(1.25)">
+    <path d="M10.5 36.5L19.5 28" stroke="#8272EF" stroke-width="4" stroke-linecap="round"/>
+    <path d="M28.5 20L37.5 11.5" stroke="#C3B8FF" stroke-width="4" stroke-linecap="round"/>
+    <path d="M12.5 15.5L19 20.5" stroke="#8272EF" stroke-width="3" stroke-linecap="round" stroke-opacity="0.5"/>
+    <path d="M29 27.5L35.5 32.5" stroke="#8272EF" stroke-width="3" stroke-linecap="round" stroke-opacity="0.5"/>
+    <circle cx="10" cy="37" r="4.5" fill="#FFFFFF"/>
+    <circle cx="38" cy="11" r="4.5" fill="#8272EF"/>
+    <circle cx="11.5" cy="14.5" r="3" fill="#8272EF" fill-opacity="0.8"/>
+    <circle cx="36.5" cy="33.5" r="3" fill="#C3B8FF" fill-opacity="0.8"/>
+    <path d="M24 12.5L27.1 20.9L35.5 24L27.1 27.1L24 35.5L20.9 27.1L12.5 24L20.9 20.9L24 12.5Z" fill="url(#bf-wf-dark)"/>
+    <circle cx="24" cy="24" r="2.2" fill="#181C32"/>
+  </g>
+  <text x="82" y="51" font-family="'Plus Jakarta Sans', 'Inter', 'Segoe UI', system-ui, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.8">
+    <tspan fill="#FFFFFF">BizFlow </tspan><tspan fill="#8272EF">AI</tspan>
+  </text>
+</svg>

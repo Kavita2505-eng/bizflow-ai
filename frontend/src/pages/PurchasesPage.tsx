@@ -600,7 +600,7 @@ export function PurchasesPage() {
                         </td>
                         <td>{po.date}</td>
                         <td>{po.supplierName}</td>
-                        <td>
+                        <td className="po-items-cell">
                           {po.items
                             .map(
                               (i) =>

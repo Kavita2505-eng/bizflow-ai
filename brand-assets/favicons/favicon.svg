@@ -1,0 +1,15 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BizFlow AI Favicon">
+  <defs>
+    <linearGradient id="bf-fav-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5445B5"/>
+      <stop offset="1" stop-color="#8272EF"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bf-fav-bg)"/>
+  <g transform="translate(8, 8)">
+    <path d="M10 38L38 10" stroke="#FFFFFF" stroke-width="5.5" stroke-linecap="round"/>
+    <circle cx="10" cy="38" r="5.2" fill="#FFFFFF"/>
+    <circle cx="38" cy="10" r="5.2" fill="#FFFFFF"/>
+    <path d="M24 9.5L28.4 19.6L38.5 24L28.4 28.4L24 38.5L19.6 28.4L9.5 24L19.6 19.6L24 9.5Z" fill="#FFFFFF"/>
+  </g>
+</svg>

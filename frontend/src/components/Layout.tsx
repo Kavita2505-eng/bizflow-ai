@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useBizFlow } from '../context/bizFlowStore'
 import { formatINR, getProductUnit } from '../data/initialData'
+import { BrandMark } from './BrandMark'
 import { Modal } from './Modal'
 
 interface RouteMeta {
@@ -241,12 +242,14 @@ export function Layout() {
     <div className="app-layout">
       <aside className="sidebar">
         <Link to="/" className="brand" onClick={() => setIsProfileMenuOpen(false)}>
-          <div className="brand-logo">B</div>
-          <div>
+          <BrandMark variant="dark" size={42} className="brand-mark-svg" />
+          <div className="brand-copy">
             <h2>
-              BizFlow<span>AI</span>
+              BizFlow <span>AI</span>
             </h2>
-            <small>{currentUser?.businessName ?? settings.businessName}</small>
+            <small title={currentUser?.businessName ?? settings.businessName}>
+              {currentUser?.businessName ?? settings.businessName}
+            </small>
           </div>
         </Link>
 

@@ -1,0 +1,11 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BizFlow AI Mobile App Icon (Light)">
+  <rect x="4" y="4" width="504" height="504" rx="110" fill="#FFFFFF" stroke="#E6E8F2" stroke-width="8"/>
+  <g transform="translate(80, 80) scale(7.3333)">
+    <path d="M10 38L19.5 28.5" stroke="#5445B5" stroke-width="4.2" stroke-linecap="round"/>
+    <path d="M28.5 19.5L38 10" stroke="#8272EF" stroke-width="4.2" stroke-linecap="round"/>
+    <circle cx="10" cy="38" r="4.5" fill="#181C32"/>
+    <circle cx="38" cy="10" r="4.5" fill="#8272EF"/>
+    <path d="M24 11.5L27.6 20.4L36.5 24L27.6 27.6L24 36.5L20.4 27.6L11.5 24L20.4 20.4L24 11.5Z" fill="#5445B5"/>
+    <circle cx="24" cy="24" r="2.3" fill="#FFFFFF"/>
+  </g>
+</svg>

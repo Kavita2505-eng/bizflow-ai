@@ -1,0 +1,18 @@
+<svg width="512" height="512" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="BizFlow AI Symbol (Light)">
+  <defs>
+    <linearGradient id="bf-sym-light" x1="8" y1="38" x2="40" y2="10" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5445B5"/>
+      <stop offset="1" stop-color="#8272EF"/>
+    </linearGradient>
+  </defs>
+  <path d="M10.5 36.5L19.5 28" stroke="#5445B5" stroke-width="4" stroke-linecap="round"/>
+  <path d="M28.5 20L37.5 11.5" stroke="#8272EF" stroke-width="4" stroke-linecap="round"/>
+  <path d="M12.5 15.5L19 20.5" stroke="#8272EF" stroke-width="3" stroke-linecap="round" stroke-opacity="0.45"/>
+  <path d="M29 27.5L35.5 32.5" stroke="#5445B5" stroke-width="3" stroke-linecap="round" stroke-opacity="0.45"/>
+  <circle cx="10" cy="37" r="4.5" fill="#181C32"/>
+  <circle cx="38" cy="11" r="4.5" fill="#8272EF"/>
+  <circle cx="11.5" cy="14.5" r="3" fill="#8272EF" fill-opacity="0.7"/>
+  <circle cx="36.5" cy="33.5" r="3" fill="#5445B5" fill-opacity="0.7"/>
+  <path d="M24 12.5L27.1 20.9L35.5 24L27.1 27.1L24 35.5L20.9 27.1L12.5 24L20.9 20.9L24 12.5Z" fill="url(#bf-sym-light)"/>
+  <circle cx="24" cy="24" r="2.2" fill="#FFFFFF"/>
+</svg>
