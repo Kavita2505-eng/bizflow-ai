@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { ChangeEvent, FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { askAIAssistantApi } from '../api/bizflowApi'
 import { useBizFlow } from '../context/bizFlowStore'
+import { useToast } from '../context/toastStore'
 import { formatINR } from '../data/initialData'
 import type { ChatMessage } from '../types/bizflow'
+import { sanitizeUserError } from '../utils/validation'
 
 const QUICK_PROMPTS = [
   'Which products need restocking?',
@@ -15,6 +17,7 @@ const QUICK_PROMPTS = [
 
 export function AIAssistantPage() {
   const navigate = useNavigate()
+  const toast = useToast()
   const { currentUser, products, orders, sales, customers, employees, settings } =
     useBizFlow()
 
@@ -46,7 +49,47 @@ export function AIAssistantPage() {
   const [input, setInput] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [assistantNotice, setAssistantNotice] = useState<string | null>(null)
+  const [imageDataUrl, setImageDataUrl] = useState<string | null>(null)
+  const [imageName, setImageName] = useState<string | null>(null)
   const msgIdRef = useRef(1)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleImageUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      toast.warning('Please upload a PNG, JPG, or WEBP image.')
+      event.target.value = ''
+      return
+    }
+
+    if (file.size > 3 * 1024 * 1024) {
+      toast.warning('Image must be 3 MB or smaller.')
+      event.target.value = ''
+      return
+    }
+
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setImageDataUrl(reader.result)
+        setImageName(file.name)
+      }
+    }
+    reader.onerror = () => {
+      toast.error('Unable to read this image. Please choose another file.')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const clearAttachedImage = () => {
+    setImageDataUrl(null)
+    setImageName(null)
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }
 
   const buildReply = (promptText: string): string => {
     const q = promptText.toLowerCase()
@@ -98,6 +141,9 @@ export function AIAssistantPage() {
     const trimmed = text.trim()
     if (!trimmed || isSending) return
 
+    const attachedImage = imageDataUrl
+    const attachedName = imageName
+
     const now = new Date().toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
@@ -109,7 +155,7 @@ export function AIAssistantPage() {
     const userMsg: ChatMessage = {
       id: userId,
       sender: 'user',
-      text: trimmed,
+      text: attachedName ? `${trimmed}\n[Attached image: ${attachedName}]` : trimmed,
       timestamp: now,
     }
 
@@ -123,11 +169,16 @@ export function AIAssistantPage() {
 
     setMessages((prev) => [...prev, userMsg])
     setInput('')
+    clearAttachedImage()
     setAssistantNotice(null)
     setIsSending(true)
 
     try {
-      const response = await askAIAssistantApi(trimmed, recentHistory)
+      const response = await askAIAssistantApi(
+        trimmed,
+        recentHistory,
+        attachedImage ?? undefined
+      )
       const assistantMsg: ChatMessage = {
         id: aiId,
         sender: 'assistant',
@@ -140,12 +191,21 @@ export function AIAssistantPage() {
         provider: response.provider,
       }
       setMessages((prev) => [...prev, assistantMsg])
+      if (response.provider === 'local-fallback') {
+        const fallbackNote =
+          'Live AI providers are busy right now — showing an offline workspace summary from your saved data (not AI-generated).'
+        setAssistantNotice(fallbackNote)
+        toast.warning(fallbackNote)
+      } else if (response.fallbackUsed) {
+        toast.info(`Answered using backup AI model (${response.model}).`)
+      }
     } catch (err) {
-      setAssistantNotice(
-        err instanceof Error
-          ? `${err.message} Switched to offline workspace summary.`
-          : 'AI service unavailable. Switched to offline workspace summary.'
+      const friendlyErr = sanitizeUserError(
+        err,
+        'Live AI assistant is temporarily busy. Showing an offline workspace summary (not AI-generated).'
       )
+      setAssistantNotice(friendlyErr)
+      toast.warning(friendlyErr)
       const fallbackMsg: ChatMessage = {
         id: aiId,
         sender: 'assistant',
@@ -154,7 +214,7 @@ export function AIAssistantPage() {
           hour: '2-digit',
           minute: '2-digit',
         }),
-        model: 'bizflow-deterministic-fallback',
+        model: 'Offline Workspace Summary (Not AI-generated)',
         provider: 'local-fallback',
       }
       setMessages((prev) => [...prev, fallbackMsg])
@@ -175,7 +235,7 @@ export function AIAssistantPage() {
           <div className="ai-symbol">✧</div>
           <div>
             <h3>BizFlow AI Copilot</h3>
-            <p>Powered by OpenRouter with Nemotron priority &amp; Gemma fallback models</p>
+            <p>Ask questions in simple words or upload a product or bill image for review</p>
           </div>
         </div>
 
@@ -208,7 +268,11 @@ export function AIAssistantPage() {
               <p className="chat-message-text">{msg.text}</p>
               <small>
                 {msg.timestamp}
-                {msg.model ? ` · ${msg.model}` : ''}
+                {msg.provider === 'local-fallback'
+                  ? ' · Offline Workspace Summary (Not AI-generated)'
+                  : msg.model
+                    ? ` · ${msg.model}`
+                    : ''}
               </small>
             </div>
           ))}
@@ -219,11 +283,44 @@ export function AIAssistantPage() {
           )}
         </div>
 
+        {imageDataUrl && (
+          <div className="ai-image-preview">
+            <img src={imageDataUrl} alt="Uploaded preview" />
+            <div className="ai-image-preview-meta">
+              <span>{imageName ?? 'Attached image'}</span>
+              <button
+                type="button"
+                className="text-button"
+                onClick={clearAttachedImage}
+              >
+                Remove image
+              </button>
+            </div>
+          </div>
+        )}
+
         <form className="chat-input-form" onSubmit={handleSubmit}>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="sr-only"
+            id="ai-image-upload"
+            aria-label="Upload image for AI analysis"
+            onChange={handleImageUpload}
+            disabled={isSending}
+          />
+          <label
+            htmlFor="ai-image-upload"
+            className="secondary-btn ai-upload-btn"
+            title="Upload a photo (PNG, JPG, or WEBP up to 3 MB)"
+          >
+            + Photo
+          </label>
           <input
             type="text"
             className="form-input"
-            placeholder="Ask BizFlow AI about inventory, orders, or customers..."
+            placeholder="Ask anything about stock, bills, suppliers, or upload a photo..."
             value={input}
             onChange={(e) => setInput(e.target.value)}
             disabled={isSending}

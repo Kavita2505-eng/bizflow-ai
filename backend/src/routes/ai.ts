@@ -1,9 +1,17 @@
 import { Router } from 'express'
-import { EmployeeStatus, PurchaseOrderStatus, UserRole } from '@prisma/client'
+import {
+  AICapability,
+  AIRequestStatus,
+  EmployeeStatus,
+  PurchaseOrderStatus,
+  UserRole,
+} from '@prisma/client'
 import { env } from '../config/env.js'
 import {
   askOpenRouterWithFallback,
   type ChatHistoryTurn,
+  type ModelPricing,
+  validateVisionImageDataUrl,
   type WorkspaceSnapshot,
 } from '../lib/aiAssistant.js'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
@@ -12,6 +20,7 @@ import { roundMoney } from '../lib/serializers.js'
 import {
   type AuthenticatedRequest,
   requireBusinessId,
+  requireRole,
 } from '../middleware/auth.js'
 import { createRateLimiter } from '../middleware/rateLimit.js'
 
@@ -21,7 +30,12 @@ export interface AIRouterConfig {
   fetchImpl?: typeof fetch
   apiKeyOverride?: string
   modelsOverride?: string[]
+  visionModelsOverride?: string[]
+  pricingMapOverride?: Map<string, ModelPricing>
 }
+
+const VALID_STATUSES = new Set<string>(Object.values(AIRequestStatus))
+const VALID_CAPABILITIES = new Set<string>(Object.values(AICapability))
 
 function parseHistory(raw: unknown): ChatHistoryTurn[] {
   if (!Array.isArray(raw)) return []
@@ -66,13 +80,24 @@ export function createAIRouter(config: AIRouterConfig = {}) {
 
       const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
       if (!prompt) {
-        throw new HttpError(400, 'Please enter a prompt for BizFlow AI.')
+        throw new HttpError(400, 'Please enter a message or question for BizFlow AI.')
       }
       if (prompt.length > 1500) {
-        throw new HttpError(400, 'Prompt must be 1,500 characters or fewer.')
+        throw new HttpError(400, 'Message must be 1,500 characters or fewer.')
+      }
+
+      let imageDataUrl: string | undefined
+      try {
+        imageDataUrl = validateVisionImageDataUrl(body.imageDataUrl)
+      } catch (err) {
+        throw new HttpError(
+          400,
+          err instanceof Error ? err.message : 'Invalid image upload.'
+        )
       }
 
       const history = parseHistory(body.history)
+      const structuredJson = Boolean(body.structuredJson)
 
       const [
         products,
@@ -176,10 +201,115 @@ export function createAIRouter(config: AIRouterConfig = {}) {
         snapshot,
         apiKey: config.apiKeyOverride ?? env.openRouterApiKey,
         models: config.modelsOverride ?? env.openRouterModels,
+        visionModels: config.visionModelsOverride ?? env.openRouterVisionModels,
+        imageDataUrl,
+        structuredJson,
+        businessId,
+        userId: req.user?.id ?? null,
         fetchImpl: config.fetchImpl,
+        pricingMapOverride: config.pricingMapOverride,
       })
 
       res.json(result)
+    })
+  )
+
+  router.get(
+    '/usage',
+    requireRole(UserRole.ADMIN),
+    asyncHandler(async (req, res) => {
+      const businessId = requireBusinessId(req)
+      const rawLimit = Number(req.query.limit ?? 50)
+      const limit = Number.isFinite(rawLimit)
+        ? Math.min(200, Math.max(1, Math.trunc(rawLimit)))
+        : 50
+      const status =
+        typeof req.query.status === 'string' && VALID_STATUSES.has(req.query.status)
+          ? (req.query.status as AIRequestStatus)
+          : undefined
+      const capability =
+        typeof req.query.capability === 'string' &&
+        VALID_CAPABILITIES.has(req.query.capability)
+          ? (req.query.capability as AICapability)
+          : undefined
+      const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
+
+      const whereClause = {
+        businessId,
+        ...(status ? { status } : {}),
+        ...(capability ? { capability } : {}),
+        ...(q
+          ? {
+              OR: [
+                { model: { contains: q, mode: 'insensitive' as const } },
+                { provider: { contains: q, mode: 'insensitive' as const } },
+                { requestId: { contains: q, mode: 'insensitive' as const } },
+              ],
+            }
+          : {}),
+      }
+
+      const [rows, totals] = await Promise.all([
+        prisma.aIUsageLog.findMany({
+          where: whereClause,
+          orderBy: { createdAt: 'desc' },
+          take: limit,
+        }),
+        prisma.aIUsageLog.aggregate({
+          where: whereClause,
+          _count: { id: true },
+          _sum: {
+            inputTokens: true,
+            outputTokens: true,
+            totalCost: true,
+          },
+          _avg: {
+            durationMs: true,
+          },
+        }),
+      ])
+
+      res.json({
+        summary: {
+          totalRequests: totals._count.id,
+          totalInputTokens: totals._sum.inputTokens ?? null,
+          totalOutputTokens: totals._sum.outputTokens ?? null,
+          totalCost:
+            totals._sum.totalCost !== null
+              ? Number(totals._sum.totalCost)
+              : null,
+          avgDurationMs:
+            totals._avg.durationMs !== null
+              ? Math.round(totals._avg.durationMs)
+              : 0,
+        },
+        logs: rows.map((row) => ({
+          id: row.id,
+          requestId: row.requestId,
+          userId: row.userId,
+          model: row.model,
+          provider: row.provider,
+          capability: row.capability,
+          inputTokens: row.inputTokens,
+          outputTokens: row.outputTokens,
+          inputPricePerMillion:
+            row.inputPricePerMillion !== null
+              ? Number(row.inputPricePerMillion)
+              : null,
+          outputPricePerMillion:
+            row.outputPricePerMillion !== null
+              ? Number(row.outputPricePerMillion)
+              : null,
+          inputCost: row.inputCost !== null ? Number(row.inputCost) : null,
+          outputCost: row.outputCost !== null ? Number(row.outputCost) : null,
+          totalCost: row.totalCost !== null ? Number(row.totalCost) : null,
+          status: row.status,
+          httpStatus: row.httpStatus,
+          durationMs: row.durationMs,
+          errorDetails: row.errorDetails,
+          createdAt: row.createdAt.toISOString(),
+        })),
+      })
     })
   )
 

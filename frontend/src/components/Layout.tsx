@@ -578,7 +578,7 @@ export function Layout() {
         {loadError && (
           <div className="form-error api-status-banner" role="alert">
             <span>
-              <strong>Backend Connection Error:</strong> {loadError}
+              <strong>Connection issue:</strong> {loadError}
             </span>
             <button
               type="button"
@@ -587,14 +587,14 @@ export function Layout() {
                 void reloadData()
               }}
             >
-              Retry
+              Try Again
             </button>
           </div>
         )}
 
         {isLoading ? (
           <section className="panel loading-panel">
-            <p>Connecting to BizFlow AI backend and loading Supabase data...</p>
+            <p>Loading your business workspace...</p>
           </section>
         ) : (
           <Outlet />

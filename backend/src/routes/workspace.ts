@@ -9,8 +9,14 @@ import {
 } from '@prisma/client'
 import { env } from '../config/env.js'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
+import { logAppEvent } from '../lib/logger.js'
 import { prisma } from '../lib/prisma.js'
 import { seedDatabase } from '../lib/seedDatabase.js'
+import {
+  formatOrderCode,
+  MAX_NUMERIC_VALUE,
+  parseValidatedNumber,
+} from '../lib/validation.js'
 import {
   type AuthenticatedRequest,
   requireBusinessId,
@@ -90,7 +96,7 @@ workspaceRouter.get(
       }),
       prisma.order.findMany({
         where: { businessId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { orderCode: 'desc' }],
       }),
       prisma.customer.findMany({
         where: { businessId },
@@ -134,7 +140,7 @@ workspaceRouter.get(
     const businessId = requireBusinessId(req)
     const rows = await prisma.order.findMany({
       where: { businessId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { orderCode: 'desc' }],
     })
     res.json(rows.map(serializeOrder))
   })
@@ -149,8 +155,6 @@ workspaceRouter.post(
       typeof body.customer === 'string' ? body.customer.trim() : ''
     const product =
       typeof body.product === 'string' ? body.product.trim() : ''
-    const quantity = Number(body.quantity)
-    const amount = Number(body.amount)
     const orderDate =
       typeof body.date === 'string' && body.date.trim()
         ? body.date.trim()
@@ -159,12 +163,19 @@ workspaceRouter.post(
     if (!customer || !product) {
       throw new HttpError(400, 'Customer and product are required.')
     }
-    if (!Number.isInteger(quantity) || quantity <= 0) {
-      throw new HttpError(400, 'Quantity must be at least 1.')
-    }
-    if (!Number.isFinite(amount) || amount < 0) {
-      throw new HttpError(400, 'Amount must be 0 or greater.')
-    }
+    const quantity = parseValidatedNumber(body.quantity, {
+      fieldName: 'Quantity',
+      min: 1,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 0,
+      integerOnly: true,
+    })
+    const amount = parseValidatedNumber(body.amount, {
+      fieldName: 'Order amount',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 2,
+    })
 
     const created = await prisma.$transaction(async (tx) => {
       const biz = await tx.business.update({
@@ -172,7 +183,7 @@ workspaceRouter.post(
         data: { nextOrderSeq: { increment: 1 } },
         select: { nextOrderSeq: true },
       })
-      const orderCode = `#ORD-${biz.nextOrderSeq - 1}`
+      const orderCode = formatOrderCode(biz.nextOrderSeq - 1)
 
       return tx.order.create({
         data: {
@@ -181,13 +192,91 @@ workspaceRouter.post(
           customer,
           product,
           quantity,
-          amount: roundMoney(amount),
+          amount,
           status: mapOrderStatus(body.status),
           orderDate,
         },
       })
     })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'ORDER',
+      action: 'ORDER_CREATED',
+      message: `Created order ${created.orderCode} for ${created.customer}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 201,
+      metadata: { orderCode: created.orderCode, amount: Number(created.amount) },
+    })
     res.status(201).json(serializeOrder(created))
+  })
+)
+
+workspaceRouter.put(
+  '/orders/:id',
+  asyncHandler(async (req, res) => {
+    const businessId = requireBusinessId(req)
+    const rawId = decodeURIComponent(String(req.params.id))
+    const existing = await prisma.order.findFirst({
+      where: {
+        businessId,
+        OR: [{ id: rawId }, { orderCode: rawId }],
+      },
+    })
+    if (!existing) throw new HttpError(404, 'Order not found.')
+
+    const body = (req.body ?? {}) as Record<string, unknown>
+    const customer =
+      typeof body.customer === 'string' ? body.customer.trim() : existing.customer
+    const product =
+      typeof body.product === 'string' ? body.product.trim() : existing.product
+    const orderDate =
+      typeof body.date === 'string' && body.date.trim()
+        ? body.date.trim()
+        : existing.orderDate
+
+    if (!customer || !product) {
+      throw new HttpError(400, 'Customer and product are required.')
+    }
+    const quantity =
+      body.quantity !== undefined
+        ? parseValidatedNumber(body.quantity, {
+            fieldName: 'Quantity',
+            min: 1,
+            max: MAX_NUMERIC_VALUE,
+            maxDecimals: 0,
+            integerOnly: true,
+          })
+        : existing.quantity
+    const amount =
+      body.amount !== undefined
+        ? parseValidatedNumber(body.amount, {
+            fieldName: 'Order amount',
+            min: 0,
+            max: MAX_NUMERIC_VALUE,
+            maxDecimals: 2,
+          })
+        : roundMoney(Number(existing.amount))
+    const status =
+      body.status !== undefined ? mapOrderStatus(body.status) : existing.status
+
+    const updated = await prisma.order.update({
+      where: { id: existing.id },
+      data: { customer, product, quantity, amount, status, orderDate },
+    })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'ORDER',
+      action: 'ORDER_UPDATED',
+      message: `Updated order ${updated.orderCode}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
+      metadata: { orderCode: updated.orderCode, status: updated.status },
+    })
+    res.json(serializeOrder(updated))
   })
 )
 
@@ -211,6 +300,16 @@ workspaceRouter.patch(
       where: { id: existing.id },
       data: { status },
     })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'ORDER',
+      action: 'ORDER_STATUS_UPDATED',
+      message: `Updated order ${updated.orderCode} status to ${updated.status}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
+    })
     res.json(serializeOrder(updated))
   })
 )
@@ -229,6 +328,16 @@ workspaceRouter.delete(
     })
     if (!existing) throw new HttpError(404, 'Order not found.')
     await prisma.order.delete({ where: { id: existing.id } })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'ORDER',
+      action: 'ORDER_DELETED',
+      message: `Deleted order ${existing.orderCode}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 204,
+    })
     res.status(204).send()
   })
 )
@@ -257,23 +366,23 @@ workspaceRouter.post(
       typeof body.phone === 'string' && body.phone.trim()
         ? body.phone.trim()
         : '+91 98000 00000'
-    const ordersCount = Number(body.ordersCount ?? 0)
-    const totalSpent = Number(body.totalSpent ?? 0)
 
     if (!name || !email) {
       throw new HttpError(400, 'Customer name and email are required.')
     }
-    if (
-      !Number.isFinite(ordersCount) ||
-      ordersCount < 0 ||
-      !Number.isFinite(totalSpent) ||
-      totalSpent < 0
-    ) {
-      throw new HttpError(
-        400,
-        'Orders count and total spent must be non-negative numbers.'
-      )
-    }
+    const ordersCount = parseValidatedNumber(body.ordersCount ?? 0, {
+      fieldName: 'Orders count',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 0,
+      integerOnly: true,
+    })
+    const totalSpent = parseValidatedNumber(body.totalSpent ?? 0, {
+      fieldName: 'Total spent',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 2,
+    })
 
     const duplicate = await prisma.customer.findFirst({
       where: { businessId, email: { equals: email, mode: 'insensitive' } },
@@ -294,6 +403,14 @@ workspaceRouter.post(
           ordersCount: Math.trunc(ordersCount),
           totalSpent: roundMoney(totalSpent),
         },
+      })
+      void logAppEvent({
+        businessId,
+        userId: (req as AuthenticatedRequest).user?.id,
+        category: 'CUSTOMER',
+        action: 'CUSTOMER_CREATED',
+        message: `Customer ${created.name} added`,
+        metadata: { customerId: created.id },
       })
       res.status(201).json(serializeCustomer(created))
     } catch (err) {
@@ -326,12 +443,23 @@ workspaceRouter.put(
       typeof body.phone === 'string' && body.phone.trim()
         ? body.phone.trim()
         : '+91 98000 00000'
-    const ordersCount = Number(body.ordersCount ?? 0)
-    const totalSpent = Number(body.totalSpent ?? 0)
 
     if (!name || !email) {
       throw new HttpError(400, 'Customer name and email are required.')
     }
+    const ordersCount = parseValidatedNumber(body.ordersCount ?? 0, {
+      fieldName: 'Orders count',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 0,
+      integerOnly: true,
+    })
+    const totalSpent = parseValidatedNumber(body.totalSpent ?? 0, {
+      fieldName: 'Total spent',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 2,
+    })
 
     const duplicate = await prisma.customer.findFirst({
       where: {
@@ -356,6 +484,14 @@ workspaceRouter.put(
           ordersCount: Math.max(0, Math.trunc(ordersCount)),
           totalSpent: Math.max(0, roundMoney(totalSpent)),
         },
+      })
+      void logAppEvent({
+        businessId,
+        userId: (req as AuthenticatedRequest).user?.id,
+        category: 'CUSTOMER',
+        action: 'CUSTOMER_UPDATED',
+        message: `Customer ${updated.name} updated`,
+        metadata: { customerId: updated.id },
       })
       res.json(serializeCustomer(updated))
     } catch (err) {
@@ -383,6 +519,14 @@ workspaceRouter.delete(
     if (!existing) throw new HttpError(404, 'Customer not found.')
 
     await prisma.customer.delete({ where: { id } })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'CUSTOMER',
+      action: 'CUSTOMER_DELETED',
+      message: `Customer ${id} deleted`,
+      metadata: { customerId: id },
+    })
     res.status(204).send()
   })
 )
@@ -413,10 +557,18 @@ workspaceRouter.post(
       typeof body.department === 'string' && body.department.trim()
         ? body.department.trim()
         : 'Operations'
-    const email = typeof body.email === 'string' ? body.email.trim() : ''
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
 
     if (!name || !role || !email) {
       throw new HttpError(400, 'Name, role, and email are required.')
+    }
+
+    const duplicate = await prisma.employee.findFirst({
+      where: { businessId, email: { equals: email, mode: 'insensitive' } },
+      select: { id: true },
+    })
+    if (duplicate) {
+      throw new HttpError(409, `Employee with email "${email}" already exists.`)
     }
 
     const created = await prisma.employee.create({
@@ -428,6 +580,16 @@ workspaceRouter.post(
         email,
         status: mapEmployeeStatus(body.status),
       },
+    })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'EMPLOYEE',
+      action: 'EMPLOYEE_CREATED',
+      message: `Added employee ${created.name} (${created.role})`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 201,
     })
     res.status(201).json(serializeEmployee(created))
   })
@@ -452,10 +614,22 @@ workspaceRouter.put(
       typeof body.department === 'string' && body.department.trim()
         ? body.department.trim()
         : 'Operations'
-    const email = typeof body.email === 'string' ? body.email.trim() : ''
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
 
     if (!name || !role || !email) {
       throw new HttpError(400, 'Name, role, and email are required.')
+    }
+
+    const duplicate = await prisma.employee.findFirst({
+      where: {
+        businessId,
+        email: { equals: email, mode: 'insensitive' },
+        NOT: { id },
+      },
+      select: { id: true },
+    })
+    if (duplicate) {
+      throw new HttpError(409, `Employee with email "${email}" already exists.`)
     }
 
     const updated = await prisma.employee.update({
@@ -467,6 +641,16 @@ workspaceRouter.put(
         email,
         status: mapEmployeeStatus(body.status),
       },
+    })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'EMPLOYEE',
+      action: 'EMPLOYEE_UPDATED',
+      message: `Updated employee ${updated.name}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
     })
     res.json(serializeEmployee(updated))
   })
@@ -540,10 +724,13 @@ workspaceRouter.put(
             : {}),
           ...(body.lowStockThreshold !== undefined
             ? {
-                lowStockThreshold: Math.max(
-                  1,
-                  Math.trunc(Number(body.lowStockThreshold) || 10)
-                ),
+                lowStockThreshold: parseValidatedNumber(body.lowStockThreshold, {
+                  fieldName: 'Low stock alert limit',
+                  min: 1,
+                  max: MAX_NUMERIC_VALUE,
+                  maxDecimals: 0,
+                  integerOnly: true,
+                }),
               }
             : {}),
           ...(typeof body.lowStockAlertsEnabled === 'boolean'
@@ -559,6 +746,16 @@ workspaceRouter.put(
           ...(trimmedBusinessName ? { businessName: trimmedBusinessName } : {}),
         },
       })
+    })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'SETTINGS',
+      action: 'SETTINGS_UPDATED',
+      message: `Updated business settings for ${updated.businessName}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
     })
     res.json(serializeSettings(updated))
   })
@@ -626,7 +823,7 @@ workspaceRouter.post(
       }),
       prisma.order.findMany({
         where: { businessId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { orderCode: 'desc' }],
       }),
       prisma.customer.findMany({
         where: { businessId },

@@ -2,8 +2,14 @@ import { useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SalesHistorySection } from '../components/SalesHistorySection'
 import { useBizFlow } from '../context/bizFlowStore'
+import { useToast } from '../context/toastStore'
 import { formatINR, getProductUnit } from '../data/initialData'
 import type { PaymentMethod, Product, Sale } from '../types/bizflow'
+import {
+  blockInvalidNumberKeys,
+  MAX_NUMERIC_VALUE,
+  validateNumberInput,
+} from '../utils/validation'
 
 interface CartEntry {
   productId: string
@@ -13,6 +19,7 @@ interface CartEntry {
 export function POSPage() {
   const navigate = useNavigate()
   const { products, customers, sales, settings, completeSale } = useBizFlow()
+  const toast = useToast()
 
   const [activeView, setActiveView] = useState<'terminal' | 'history'>('terminal')
   const [searchTerm, setSearchTerm] = useState('')
@@ -159,16 +166,22 @@ export function POSPage() {
   const handleDirectQuantityChange = (product: Product, rawValue: string) => {
     setCheckoutError(null)
     if (rawValue.trim() === '') return
-    const parsed = Number(rawValue)
     const unit = getProductUnit(product)
-    if (!Number.isFinite(parsed) || parsed <= 0) return
-    if (unit === 'piece' && !Number.isInteger(parsed)) return
+    const check = validateNumberInput(rawValue, {
+      fieldName: 'Quantity',
+      min: unit === 'piece' ? 1 : 0.001,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: unit === 'piece' ? 0 : 3,
+      integerOnly: unit === 'piece',
+    })
+    if (!check.ok) {
+      setCheckoutError(check.error)
+      return
+    }
 
     setCart((prev) =>
       prev.map((item) =>
-        item.productId === product.id
-          ? { ...item, quantity: Math.round(parsed * 1000) / 1000 }
-          : item
+        item.productId === product.id ? { ...item, quantity: check.value } : item
       )
     )
   }
@@ -242,9 +255,11 @@ export function POSPage() {
 
       if (!result.ok) {
         setCheckoutError(result.error)
+        toast.error(result.error)
         return
       }
 
+      toast.success(`Sale ${result.sale.id} completed for ${formatINR(result.sale.totalAmount)}.`)
       setLastCompletedSale(result.sale)
       setCart([])
       setCashTendered('')
@@ -591,9 +606,12 @@ export function POSPage() {
                         id="cash-tendered"
                         type="number"
                         min="0"
+                        max={MAX_NUMERIC_VALUE}
+                        step="0.01"
                         className="form-input"
                         placeholder={String(totalAmount)}
                         value={cashTendered}
+                        onKeyDown={blockInvalidNumberKeys}
                         onChange={(e) => setCashTendered(e.target.value)}
                       />
                     </div>

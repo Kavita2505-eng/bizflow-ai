@@ -2,8 +2,15 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
+import { useToast } from '../context/toastStore'
 import { formatINR, getProductUnit, isWeightBasedRice } from '../data/initialData'
 import type { Product, ProductUnit } from '../types/bizflow'
+import {
+  blockInvalidNumberKeys,
+  MAX_NUMERIC_VALUE,
+  sanitizeUserError,
+  validateNumberInput,
+} from '../utils/validation'
 
 const CATEGORIES = [
   'Clothing',
@@ -39,6 +46,7 @@ const EMPTY_FORM: ProductFormState = {
 
 export function InventoryPage() {
   const { currentUser, products, settings, addProduct, updateProduct, deleteProduct } = useBizFlow()
+  const toast = useToast()
   const isAdmin = currentUser?.role === 'ADMIN'
 
   const [searchTerm, setSearchTerm] = useState('')
@@ -146,35 +154,45 @@ export function InventoryPage() {
       formState.category === CUSTOM_CATEGORY_VALUE
         ? customCategory.trim()
         : formState.category.trim()
-    const price = Number(formState.price)
-    const stock = Number(formState.stock)
 
     if (!name) {
       setFormError('Please enter a product name.')
       return
     }
     if (!sku) {
-      setFormError('Please enter a valid SKU.')
+      setFormError('Please enter a valid product code (SKU).')
       return
     }
     if (!category) {
       setFormError('Please select or enter a product category.')
       return
     }
-    if (Number.isNaN(price) || price < 0) {
-      setFormError('Price must be a valid non-negative number.')
+
+    const priceCheck = validateNumberInput(formState.price, {
+      fieldName: 'Selling price',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 2,
+    })
+    if (!priceCheck.ok) {
+      setFormError(priceCheck.error)
       return
     }
-    if (
-      !Number.isFinite(stock) ||
-      stock < 0 ||
-      (formState.unit === 'piece' && !Number.isInteger(stock))
-    ) {
-      setFormError(
-        formState.unit === 'piece'
-          ? 'Stock for piece items must be a valid whole number (0 or greater).'
-          : 'Stock must be a valid number (0 or greater).'
-      )
+
+    const effectiveUnit =
+      isWeightBasedRice({ name, sku }) && formState.unit === 'piece'
+        ? 'kg'
+        : formState.unit
+
+    const stockCheck = validateNumberInput(formState.stock, {
+      fieldName: `Stock quantity (${effectiveUnit})`,
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: effectiveUnit === 'piece' ? 0 : 3,
+      integerOnly: effectiveUnit === 'piece',
+    })
+    if (!stockCheck.ok) {
+      setFormError(stockCheck.error)
       return
     }
 
@@ -184,7 +202,7 @@ export function InventoryPage() {
         p.id !== editingProduct?.id
     )
     if (duplicateSku) {
-      setFormError(`SKU "${sku}" already exists. Please use a unique SKU.`)
+      setFormError(`Product code "${sku}" is already used. Please choose another.`)
       return
     }
 
@@ -192,9 +210,9 @@ export function InventoryPage() {
       name,
       sku,
       category,
-      unit: isWeightBasedRice({ name, sku }) && formState.unit === 'piece' ? 'kg' : formState.unit,
-      price,
-      stock: Math.round(stock * 1000) / 1000,
+      unit: effectiveUnit,
+      price: priceCheck.value,
+      stock: stockCheck.value,
       ...(editingProduct?.purchaseCost !== undefined
         ? { purchaseCost: editingProduct.purchaseCost }
         : {}),
@@ -205,14 +223,16 @@ export function InventoryPage() {
     try {
       if (editingProduct) {
         await updateProduct(editingProduct.id, payload)
+        toast.success(`Updated "${name}".`)
       } else {
         await addProduct(payload)
+        toast.success(`Added "${name}" to your inventory.`)
       }
       closeFormModal()
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to save product.'
-      )
+      const msg = sanitizeUserError(err, 'Unable to save product.')
+      setFormError(msg)
+      toast.error(msg)
     } finally {
       setIsSubmitting(false)
     }
@@ -223,12 +243,14 @@ export function InventoryPage() {
     setIsSubmitting(true)
     setDeleteError(null)
     try {
+      const removedName = productToDelete.name
       await deleteProduct(productToDelete.id)
       setProductToDelete(null)
+      toast.info(`Removed "${removedName}" from inventory.`)
     } catch (err) {
-      setDeleteError(
-        err instanceof Error ? err.message : 'Unable to delete product.'
-      )
+      const msg = sanitizeUserError(err, 'Unable to remove product.')
+      setDeleteError(msg)
+      toast.error(msg)
     } finally {
       setIsSubmitting(false)
     }
@@ -507,10 +529,12 @@ export function InventoryPage() {
                 id="product-price"
                 type="number"
                 min="0"
+                max={MAX_NUMERIC_VALUE}
                 step="0.01"
                 className="form-input"
-                placeholder="1499"
+                placeholder="e.g. 1499 (max 9,999,999)"
                 value={formState.price}
+                onKeyDown={blockInvalidNumberKeys}
                 onChange={(e) =>
                   setFormState((prev) => ({ ...prev, price: e.target.value }))
                 }
@@ -524,10 +548,12 @@ export function InventoryPage() {
                 id="product-stock"
                 type="number"
                 min="0"
+                max={MAX_NUMERIC_VALUE}
                 step={formState.unit === 'piece' ? '1' : '0.01'}
                 className="form-input"
-                placeholder="50"
+                placeholder="e.g. 50 (max 9,999,999)"
                 value={formState.stock}
+                onKeyDown={blockInvalidNumberKeys}
                 onChange={(e) =>
                   setFormState((prev) => ({ ...prev, stock: e.target.value }))
                 }

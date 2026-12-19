@@ -2,8 +2,11 @@ import type { ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import './App.css'
 import { AuthGate } from './components/AuthGate'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { Layout } from './components/Layout'
+import { ToastContainer } from './components/ToastContainer'
 import { BizFlowProvider } from './context/BizFlowContext'
+import { ToastProvider } from './context/ToastContext'
 import { useBizFlow } from './context/bizFlowStore'
 import { AIAssistantPage } from './pages/AIAssistantPage'
 import { CustomersPage } from './pages/CustomersPage'
@@ -53,44 +56,49 @@ function AdminRoute({
 
 function App() {
   return (
-    <BizFlowProvider>
-      <AuthGate>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route path="/" element={<DashboardPage />} />
-              <Route path="/dashboard" element={<Navigate to="/" replace />} />
-              <Route path="/pos" element={<POSPage />} />
-              <Route path="/sales-history" element={<SalesHistoryPage />} />
-              <Route path="/inventory" element={<InventoryPage />} />
-              <Route path="/purchases" element={<PurchasesPage />} />
-              <Route path="/orders" element={<OrdersPage />} />
-              <Route path="/customers" element={<CustomersPage />} />
-              <Route
-                path="/employees"
-                element={
-                  <AdminRoute description="Employee records can only be viewed or managed by an administrator of your business.">
-                    <EmployeesPage />
-                  </AdminRoute>
-                }
-              />
-              <Route path="/reports" element={<ReportsPage />} />
-              <Route path="/assistant" element={<AIAssistantPage />} />
-              <Route path="/ai-assistant" element={<Navigate to="/assistant" replace />} />
-              <Route
-                path="/settings"
-                element={
-                  <AdminRoute description="Business settings, team accounts, and billing plans can only be managed by an administrator.">
-                    <SettingsPage />
-                  </AdminRoute>
-                }
-              />
-              <Route path="*" element={<NotFoundPage />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
-      </AuthGate>
-    </BizFlowProvider>
+    <ErrorBoundary>
+      <ToastProvider>
+        <BizFlowProvider>
+          <AuthGate>
+            <BrowserRouter>
+              <Routes>
+                <Route element={<Layout />}>
+                  <Route path="/" element={<DashboardPage />} />
+                  <Route path="/dashboard" element={<Navigate to="/" replace />} />
+                  <Route path="/pos" element={<POSPage />} />
+                  <Route path="/sales-history" element={<SalesHistoryPage />} />
+                  <Route path="/inventory" element={<InventoryPage />} />
+                  <Route path="/purchases" element={<PurchasesPage />} />
+                  <Route path="/orders" element={<OrdersPage />} />
+                  <Route path="/customers" element={<CustomersPage />} />
+                  <Route
+                    path="/employees"
+                    element={
+                      <AdminRoute description="Employee records can only be viewed or managed by an administrator of your business.">
+                        <EmployeesPage />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route path="/reports" element={<ReportsPage />} />
+                  <Route path="/assistant" element={<AIAssistantPage />} />
+                  <Route path="/ai-assistant" element={<Navigate to="/assistant" replace />} />
+                  <Route
+                    path="/settings"
+                    element={
+                      <AdminRoute description="Business settings, team accounts, logs, and billing plans can only be managed by an administrator.">
+                        <SettingsPage />
+                      </AdminRoute>
+                    }
+                  />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Route>
+              </Routes>
+            </BrowserRouter>
+          </AuthGate>
+        </BizFlowProvider>
+        <ToastContainer />
+      </ToastProvider>
+    </ErrorBoundary>
   )
 }
 

@@ -7,6 +7,7 @@ import {
   verifyPassword,
 } from '../lib/auth.js'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
+import { logAppEvent } from '../lib/logger.js'
 import { prisma } from '../lib/prisma.js'
 import {
   type AuthenticatedRequest,
@@ -224,6 +225,16 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
         )
 
         const token = signAuthToken(user)
+        void logAppEvent({
+          businessId: business.id,
+          userId: user.id,
+          category: 'AUTH',
+          action: 'AUTH_SETUP',
+          message: `Initialized workspace ${business.name} with primary administrator`,
+          method: req.method,
+          path: req.originalUrl,
+          statusCode: 201,
+        })
         res.status(201).json({ token, user: serializeUser(user, business.name) })
       } catch (err) {
         if (
@@ -288,6 +299,16 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
         })
 
         const token = signAuthToken(user)
+        void logAppEvent({
+          businessId: business.id,
+          userId: user.id,
+          category: 'AUTH',
+          action: 'AUTH_SETUP',
+          message: `Initialized workspace ${business.name} with primary administrator`,
+          method: req.method,
+          path: req.originalUrl,
+          statusCode: 201,
+        })
         res.status(201).json({ token, user: serializeUser(user, business.name) })
       } catch (err) {
         if (isUniqueConstraintError(err)) {
@@ -316,6 +337,17 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
         include: { business: { select: { name: true, isActive: true } } },
       })
       if (!user || !verifyPassword(password, user.passwordHash)) {
+        void logAppEvent({
+          businessId: user?.businessId ?? null,
+          userId: user?.id ?? null,
+          category: 'AUTH',
+          level: 'WARN',
+          action: 'AUTH_LOGIN_FAILED',
+          message: `Failed sign-in attempt for ${email}`,
+          method: req.method,
+          path: req.originalUrl,
+          statusCode: 401,
+        })
         throw new HttpError(401, 'Invalid email or password.')
       }
       if (!user.business || !user.business.isActive) {
@@ -323,6 +355,16 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
       }
 
       const token = signAuthToken(user)
+      void logAppEvent({
+        businessId: user.businessId,
+        userId: user.id,
+        category: 'AUTH',
+        action: 'AUTH_LOGIN_SUCCESS',
+        message: `Signed in ${user.email} (${user.role})`,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 200,
+      })
       res.json({ token, user: serializeUser(user, user.business.name) })
     })
   )
@@ -335,6 +377,16 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
         await prisma.user.update({
           where: { id: req.user.id },
           data: { tokenVersion: { increment: 1 } },
+        })
+        void logAppEvent({
+          businessId: req.user.businessId,
+          userId: req.user.id,
+          category: 'AUTH',
+          action: 'AUTH_LOGOUT',
+          message: `Signed out ${req.user.email} (session revoked)`,
+          method: req.method,
+          path: req.originalUrl,
+          statusCode: 200,
         })
       }
       res.json({ ok: true })
@@ -395,6 +447,16 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
           include: { business: { select: { name: true } } },
         })
 
+        void logAppEvent({
+          businessId,
+          userId: req.user?.id,
+          category: 'AUTH',
+          action: 'TEAM_USER_CREATED',
+          message: `Created ${created.role} team account ${created.email}`,
+          method: req.method,
+          path: req.originalUrl,
+          statusCode: 201,
+        })
         res.status(201).json(serializeUser(created))
       } catch (err) {
         if (isUniqueConstraintError(err)) {
@@ -452,6 +514,17 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
         })
       })
 
+      void logAppEvent({
+        businessId,
+        userId: req.user?.id,
+        category: 'AUTH',
+        action: 'TEAM_ROLE_UPDATED',
+        message: `Updated ${updated.email} role to ${updated.role}`,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 200,
+      })
+
       res.json(serializeUser(updated))
     })
   )
@@ -475,6 +548,17 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
           tokenVersion: { increment: 1 },
         },
         include: { business: { select: { name: true } } },
+      })
+
+      void logAppEvent({
+        businessId,
+        userId: req.user?.id,
+        category: 'AUTH',
+        action: 'TEAM_PASSWORD_RESET',
+        message: `Reset password for ${updated.email} (sessions revoked)`,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 200,
       })
 
       res.json({ ok: true, user: serializeUser(updated) })
@@ -517,6 +601,17 @@ export function createAuthRouter(config: AuthRateLimitConfig = {}) {
         if (deleted.count === 0) {
           throw new HttpError(404, 'Team member not found.')
         }
+      })
+
+      void logAppEvent({
+        businessId,
+        userId: req.user?.id,
+        category: 'AUTH',
+        action: 'TEAM_USER_DELETED',
+        message: `Removed team account ${target.email}`,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 204,
       })
 
       res.status(204).send()

@@ -25,6 +25,8 @@ const parsedPort = Number(process.env.PORT ?? 4000)
 const parsedJwtTtl = Number(process.env.JWT_EXPIRES_IN_SECONDS ?? 604800)
 
 const DEFAULT_OPENROUTER_MODELS =
+  'google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free,nvidia/nemotron-3.5-super-vl:free'
+const DEFAULT_OPENROUTER_VISION_MODELS =
   'nvidia/nemotron-3.5-super-vl:free,google/gemma-4-31b-it:free,google/gemma-4-26b-a4b-it:free'
 
 export const env = {
@@ -37,6 +39,12 @@ export const env = {
     Number.isFinite(parsedJwtTtl) && parsedJwtTtl > 0 ? parsedJwtTtl : 604800,
   openRouterApiKey: (process.env.OPENROUTER_API_KEY ?? '').trim(),
   openRouterModels: (process.env.OPENROUTER_MODELS ?? DEFAULT_OPENROUTER_MODELS)
+    .split(',')
+    .map((model) => model.trim())
+    .filter(Boolean),
+  openRouterVisionModels: (
+    process.env.OPENROUTER_VISION_MODELS ?? DEFAULT_OPENROUTER_VISION_MODELS
+  )
     .split(',')
     .map((model) => model.trim())
     .filter(Boolean),

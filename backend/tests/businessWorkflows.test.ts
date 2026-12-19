@@ -30,6 +30,12 @@ function pError(code: string, message: string) {
 }
 
 const mockPrisma: any = {
+  appLog: {
+    create: async ({ data }: any) => data,
+  },
+  aIUsageLog: {
+    create: async ({ data }: any) => data,
+  },
   business: {
     findUnique: async ({ where }: any) =>
       store.businesses.find((b) => b.id === where.id) ?? null,
@@ -421,8 +427,8 @@ describe('Business Workflows: Inventory, POS, Purchases, Customers & Settings', 
   beforeEach(() => {
     const pw = hashPassword('WorkflowPass123!')
     store.businesses = [
-      { id: 'biz_1', name: 'Original Biz', isActive: true, nextSaleSeq: 1001, nextPoSeq: 2001, nextOrderSeq: 1024 },
-      { id: 'biz_2', name: 'Other Biz', isActive: true, nextSaleSeq: 1001, nextPoSeq: 2001, nextOrderSeq: 1024 },
+      { id: 'biz_1', name: 'Original Biz', isActive: true, nextSaleSeq: 1001, nextPoSeq: 2001, nextOrderSeq: 1 },
+      { id: 'biz_2', name: 'Other Biz', isActive: true, nextSaleSeq: 1001, nextPoSeq: 2001, nextOrderSeq: 1 },
     ]
     store.users = [
       { id: 'u_admin1', businessId: 'biz_1', email: 'admin@biz1.test', name: 'Admin 1', role: 'ADMIN', passwordHash: pw, tokenVersion: 0 },
@@ -612,5 +618,74 @@ describe('Business Workflows: Inventory, POS, Purchases, Customers & Settings', 
     const me = await call('/auth/me', { token: admin })
     assert.equal(me.status, 200)
     assert.equal(me.json.user.businessName, 'Renamed Retail Co.')
+  })
+
+  it('generates sequential ODR-0001+ order IDs and rejects values exceeding 7 digits (9,999,999)', async () => {
+    const admin = signAuthToken(store.users[0])
+
+    const o1 = await call('/orders', {
+      method: 'POST',
+      token: admin,
+      body: { customer: 'Rohan Mehta', product: 'Rice 5kg', quantity: 2, amount: 450, status: 'Pending' },
+    })
+    assert.equal(o1.status, 201)
+    assert.equal(o1.json.id, 'ODR-0001')
+
+    const o2 = await call('/orders', {
+      method: 'POST',
+      token: admin,
+      body: { customer: 'Meera Kapoor', product: 'Olive Oil', quantity: 1, amount: 900, status: 'Processing' },
+    })
+    assert.equal(o2.status, 201)
+    assert.equal(o2.json.id, 'ODR-0002')
+
+    const overAmount = await call('/orders', {
+      method: 'POST',
+      token: admin,
+      body: { customer: 'Bad Order', product: 'Gold', quantity: 1, amount: 10_000_000 },
+    })
+    assert.equal(overAmount.status, 400)
+    assert.match(overAmount.json.error, /99,99,999|9,999,999/)
+
+    const overPriceProduct = await call('/products', {
+      method: 'POST',
+      token: admin,
+      body: { name: 'Luxury Item', sku: 'SKU-LUX-1', category: 'Other', price: 12_500_000, stock: 5 },
+    })
+    assert.equal(overPriceProduct.status, 400)
+
+    const negQtyOrder = await call('/orders', {
+      method: 'POST',
+      token: admin,
+      body: { customer: 'Neg Order', product: 'Soap', quantity: -3, amount: 100 },
+    })
+    assert.equal(negQtyOrder.status, 400)
+
+    // Verify centralized errorHandler hides raw PostgreSQL connection details
+    const errRes = await new Promise<{ status: number; body: any }>((resolve) => {
+      const mockRes: any = {
+        statusCode: 200,
+        status(code: number) {
+          this.statusCode = code
+          return this
+        },
+        json(payload: any) {
+          resolve({ status: this.statusCode, body: payload })
+          return this
+        },
+      }
+      errorHandler(
+        new Prisma.PrismaClientKnownRequestError('postgresql://user:secret@host/db ECONNREFUSED', {
+          code: 'P1001',
+          clientVersion: '6.19.3',
+        }),
+        { method: 'GET', originalUrl: '/api/orders' } as any,
+        mockRes,
+        () => undefined
+      )
+    })
+    assert.equal(errRes.status, 503)
+    assert.equal(errRes.body.error, 'Unable to connect right now. Please try again.')
+    assert.ok(!JSON.stringify(errRes.body).includes('postgresql://'))
   })
 })

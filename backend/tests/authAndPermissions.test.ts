@@ -87,6 +87,12 @@ const state = {
 
 function makePrismaMock() {
   const prismaMock = {
+    appLog: {
+      create: async ({ data }: { data: unknown }) => data,
+    },
+    aIUsageLog: {
+      create: async ({ data }: { data: unknown }) => data,
+    },
     business: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         state.businesses.find((b) => b.id === where.id) ?? null,

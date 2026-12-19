@@ -2,8 +2,15 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
+import { useToast } from '../context/toastStore'
 import { formatINR } from '../data/initialData'
 import type { Customer, CustomerSegment } from '../types/bizflow'
+import {
+  blockInvalidNumberKeys,
+  MAX_NUMERIC_VALUE,
+  sanitizeUserError,
+  validateNumberInput,
+} from '../utils/validation'
 
 interface CustomerFormState {
   name: string
@@ -25,12 +32,14 @@ const EMPTY_FORM: CustomerFormState = {
 
 export function CustomersPage() {
   const { currentUser, customers, addCustomer, updateCustomer, deleteCustomer } = useBizFlow()
+  const toast = useToast()
   const isAdmin = currentUser?.role === 'ADMIN'
   const [searchTerm, setSearchTerm] = useState('')
   const [segmentFilter, setSegmentFilter] = useState<'All' | CustomerSegment>('All')
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
+  const [customerToDelete, setCustomerToDelete] = useState<Customer | null>(null)
   const [formState, setFormState] = useState<CustomerFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -83,15 +92,30 @@ export function CustomersPage() {
     const name = formState.name.trim()
     const email = formState.email.trim()
     const phone = formState.phone.trim()
-    const ordersCount = Number(formState.ordersCount)
-    const totalSpent = Number(formState.totalSpent)
 
     if (!name || !email) {
       setFormError('Name and email are required.')
       return
     }
-    if (Number.isNaN(ordersCount) || ordersCount < 0 || Number.isNaN(totalSpent) || totalSpent < 0) {
-      setFormError('Orders count and total spent must be valid non-negative numbers.')
+    const ordersCountCheck = validateNumberInput(formState.ordersCount || '0', {
+      fieldName: 'Orders count',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 0,
+      integerOnly: true,
+    })
+    if (!ordersCountCheck.ok) {
+      setFormError(ordersCountCheck.error)
+      return
+    }
+    const spentCheck = validateNumberInput(formState.totalSpent || '0', {
+      fieldName: 'Total spent',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 2,
+    })
+    if (!spentCheck.ok) {
+      setFormError(spentCheck.error)
       return
     }
 
@@ -100,8 +124,8 @@ export function CustomersPage() {
       email,
       phone: phone || '+91 98000 00000',
       segment: formState.segment,
-      ordersCount,
-      totalSpent,
+      ordersCount: ordersCountCheck.value,
+      totalSpent: spentCheck.value,
     }
 
     setIsSubmitting(true)
@@ -109,14 +133,34 @@ export function CustomersPage() {
     try {
       if (editingCustomer) {
         await updateCustomer(editingCustomer.id, payload)
+        toast.success(`Updated customer "${name}".`)
       } else {
         await addCustomer(payload)
+        toast.success(`Added customer "${name}".`)
       }
       setIsModalOpen(false)
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to save customer.'
-      )
+      const msg = sanitizeUserError(err, 'Unable to save customer.')
+      setFormError(msg)
+      toast.error(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const confirmDeleteCustomer = async () => {
+    if (!customerToDelete) return
+    setIsSubmitting(true)
+    setActionError(null)
+    try {
+      const removed = customerToDelete.name
+      await deleteCustomer(customerToDelete.id)
+      setCustomerToDelete(null)
+      toast.info(`Removed customer "${removed}".`)
+    } catch (err) {
+      const msg = sanitizeUserError(err, 'Unable to remove customer.')
+      setActionError(msg)
+      toast.error(msg)
     } finally {
       setIsSubmitting(false)
     }
@@ -259,17 +303,7 @@ export function CustomersPage() {
                           <button
                             type="button"
                             className="action-btn delete-btn"
-                            onClick={() => {
-                              setActionError(null)
-                              void deleteCustomer(customer.id).catch(
-                                (err: unknown) =>
-                                  setActionError(
-                                    err instanceof Error
-                                      ? err.message
-                                      : 'Unable to delete customer.'
-                                  )
-                              )
-                            }}
+                            onClick={() => setCustomerToDelete(customer)}
                           >
                             Delete
                           </button>
@@ -360,8 +394,11 @@ export function CustomersPage() {
                 id="customer-orders"
                 type="number"
                 min="0"
+                max={MAX_NUMERIC_VALUE}
+                step="1"
                 className="form-input"
                 value={formState.ordersCount}
+                onKeyDown={blockInvalidNumberKeys}
                 onChange={(e) =>
                   setFormState((prev) => ({ ...prev, ordersCount: e.target.value }))
                 }
@@ -375,8 +412,11 @@ export function CustomersPage() {
               id="customer-spent"
               type="number"
               min="0"
+              max={MAX_NUMERIC_VALUE}
+              step="0.01"
               className="form-input"
               value={formState.totalSpent}
+              onKeyDown={blockInvalidNumberKeys}
               onChange={(e) =>
                 setFormState((prev) => ({ ...prev, totalSpent: e.target.value }))
               }
@@ -400,6 +440,36 @@ export function CustomersPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(customerToDelete)}
+        title="Confirm Customer Removal"
+        subtitle="Please confirm before removing this customer profile."
+        onClose={() => setCustomerToDelete(null)}
+      >
+        <p className="confirm-text">
+          Are you sure you want to remove{' '}
+          <strong>{customerToDelete?.name}</strong> (
+          {customerToDelete?.email})?
+        </p>
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setCustomerToDelete(null)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="danger-btn"
+            disabled={isSubmitting}
+            onClick={confirmDeleteCustomer}
+          >
+            {isSubmitting ? 'Deleting...' : 'Delete Customer'}
+          </button>
+        </div>
       </Modal>
     </>
   )

@@ -3,7 +3,9 @@ import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
+import { useToast } from '../context/toastStore'
 import type { Employee, EmployeeStatus } from '../types/bizflow'
+import { sanitizeUserError } from '../utils/validation'
 
 interface EmployeeFormState {
   name: string
@@ -25,12 +27,14 @@ const DEPARTMENTS = ['Operations', 'Supply Chain', 'Sales', 'Support', 'Finance'
 
 export function EmployeesPage() {
   const navigate = useNavigate()
+  const toast = useToast()
   const { currentUser, employees, addEmployee, updateEmployee, deleteEmployee } = useBizFlow()
   const [searchTerm, setSearchTerm] = useState('')
   const [deptFilter, setDeptFilter] = useState('All')
 
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null)
+  const [employeeToDelete, setEmployeeToDelete] = useState<Employee | null>(null)
   const [formState, setFormState] = useState<EmployeeFormState>(EMPTY_FORM)
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -115,14 +119,34 @@ export function EmployeesPage() {
     try {
       if (editingEmployee) {
         await updateEmployee(editingEmployee.id, payload)
+        toast.success(`Updated "${name}".`)
       } else {
         await addEmployee(payload)
+        toast.success(`Added "${name}" to team directory.`)
       }
       setIsModalOpen(false)
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to save employee.'
-      )
+      const msg = sanitizeUserError(err, 'Unable to save employee.')
+      setFormError(msg)
+      toast.error(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const confirmDeleteEmployee = async () => {
+    if (!employeeToDelete) return
+    setIsSubmitting(true)
+    setActionError(null)
+    try {
+      const removed = employeeToDelete.name
+      await deleteEmployee(employeeToDelete.id)
+      setEmployeeToDelete(null)
+      toast.info(`Removed "${removed}" from team directory.`)
+    } catch (err) {
+      const msg = sanitizeUserError(err, 'Unable to remove employee.')
+      setActionError(msg)
+      toast.error(msg)
     } finally {
       setIsSubmitting(false)
     }
@@ -274,16 +298,7 @@ export function EmployeesPage() {
                         <button
                           type="button"
                           className="action-btn delete-btn"
-                          onClick={() => {
-                            setActionError(null)
-                            void deleteEmployee(emp.id).catch((err: unknown) =>
-                              setActionError(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Unable to remove employee.'
-                              )
-                            )
-                          }}
+                          onClick={() => setEmployeeToDelete(emp)}
                         >
                           Delete
                         </button>
@@ -405,6 +420,36 @@ export function EmployeesPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(employeeToDelete)}
+        title="Confirm Employee Removal"
+        subtitle="Please confirm before removing this team record."
+        onClose={() => setEmployeeToDelete(null)}
+      >
+        <p className="confirm-text">
+          Are you sure you want to remove{' '}
+          <strong>{employeeToDelete?.name}</strong> (
+          {employeeToDelete?.email})?
+        </p>
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setEmployeeToDelete(null)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="danger-btn"
+            disabled={isSubmitting}
+            onClick={confirmDeleteEmployee}
+          >
+            {isSubmitting ? 'Removing...' : 'Remove Employee'}
+          </button>
+        </div>
       </Modal>
     </>
   )

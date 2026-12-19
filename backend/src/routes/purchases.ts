@@ -6,13 +6,15 @@ import {
   UserRole,
 } from '@prisma/client'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
+import { logAppEvent } from '../lib/logger.js'
 import { prisma } from '../lib/prisma.js'
 import {
   roundMoney,
   roundQty,
   serializePurchaseOrder,
 } from '../lib/serializers.js'
-import { requireBusinessId, requireRole } from '../middleware/auth.js'
+import { MAX_NUMERIC_VALUE, parseValidatedNumber } from '../lib/validation.js'
+import { type AuthenticatedRequest, requireBusinessId, requireRole } from '../middleware/auth.js'
 
 export const purchasesRouter = Router()
 
@@ -137,39 +139,53 @@ purchasesRouter.post(
       }
       const unit = unitStr as ProductUnit
 
-      const orderedQty = Number(line.orderedQty)
-      const purchasePrice = Number(line.purchasePrice)
-
-      if (
-        !Number.isFinite(orderedQty) ||
-        orderedQty <= 0 ||
-        (unit === ProductUnit.piece && !Number.isInteger(orderedQty))
-      ) {
-        throw new HttpError(
-          400,
-          `Ordered quantity for "${product.name}" (${unit}) must be valid and greater than 0.`
-        )
-      }
-      if (!Number.isFinite(purchasePrice) || purchasePrice < 0) {
-        throw new HttpError(
-          400,
-          `Purchase price for "${product.name}" must be 0 or greater.`
-        )
-      }
+      const orderedQty = parseValidatedNumber(line.orderedQty, {
+        fieldName: `Ordered quantity for "${product.name}"`,
+        min: unit === ProductUnit.piece ? 1 : 0.001,
+        max: MAX_NUMERIC_VALUE,
+        maxDecimals: unit === ProductUnit.piece ? 0 : 3,
+        integerOnly: unit === ProductUnit.piece,
+      })
+      const purchasePrice = parseValidatedNumber(line.purchasePrice, {
+        fieldName: `Purchase price for "${product.name}"`,
+        min: 0,
+        max: MAX_NUMERIC_VALUE,
+        maxDecimals: 2,
+      })
 
       const existing = mergedItems.get(product.id)
       const cleanPrice = roundMoney(purchasePrice)
       if (existing) {
         const combinedQty = roundQty(existing.orderedQty + orderedQty)
+        if (combinedQty > MAX_NUMERIC_VALUE) {
+          throw new HttpError(
+            400,
+            `Ordered quantity for "${product.name}" cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
+          )
+        }
+        const combinedLineTotal = roundMoney(combinedQty * cleanPrice)
+        if (combinedLineTotal > MAX_NUMERIC_VALUE) {
+          throw new HttpError(
+            400,
+            `Line cost for "${product.name}" cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
+          )
+        }
         mergedItems.set(product.id, {
           ...existing,
           orderedQty: combinedQty,
           purchasePrice: cleanPrice,
           unit,
-          lineTotal: roundMoney(combinedQty * cleanPrice),
+          lineTotal: combinedLineTotal,
         })
       } else {
         const cleanQty = roundQty(orderedQty)
+        const lineTotal = roundMoney(cleanQty * cleanPrice)
+        if (lineTotal > MAX_NUMERIC_VALUE) {
+          throw new HttpError(
+            400,
+            `Line cost for "${product.name}" cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
+          )
+        }
         mergedItems.set(product.id, {
           productId: product.id,
           productName: product.name,
@@ -178,7 +194,7 @@ purchasesRouter.post(
           orderedQty: cleanQty,
           receivedQty: 0,
           purchasePrice: cleanPrice,
-          lineTotal: roundMoney(cleanQty * cleanPrice),
+          lineTotal,
         })
       }
     }
@@ -187,6 +203,12 @@ purchasesRouter.post(
     const totalCost = roundMoney(
       poItems.reduce((sum, item) => sum + item.lineTotal, 0)
     )
+    if (totalCost > MAX_NUMERIC_VALUE) {
+      throw new HttpError(
+        400,
+        `Total purchase order cost cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
+      )
+    }
 
     // Creating a Draft or Ordered PO does NOT increase inventory stock.
     const created = await prisma.$transaction(async (tx) => {
@@ -221,6 +243,18 @@ purchasesRouter.post(
       })
     })
 
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'PURCHASE',
+      action: 'PO_CREATED',
+      message: `Created purchase order ${created.poCode} (${created.status})`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 201,
+      metadata: { poCode: created.poCode, totalCost: Number(created.totalCost) },
+    })
+
     res.status(201).json(serializePurchaseOrder(created))
   })
 )
@@ -245,6 +279,16 @@ purchasesRouter.patch(
       data: { status: PurchaseOrderStatus.Ordered },
       include: { items: true, receipts: true },
     })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'PURCHASE',
+      action: 'PO_MARKED_ORDERED',
+      message: `Marked ${updated.poCode} as Ordered`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
+    })
     res.json(serializePurchaseOrder(updated))
   })
 )
@@ -264,6 +308,16 @@ purchasesRouter.patch(
       where: { id: existing.id },
       data: { paymentStatus },
       include: { items: true, receipts: true },
+    })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'PURCHASE',
+      action: 'PO_PAYMENT_UPDATED',
+      message: `Updated payment status for ${updated.poCode}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
     })
     res.json(serializePurchaseOrder(updated))
   })
@@ -285,6 +339,16 @@ purchasesRouter.delete(
       )
     }
     await prisma.purchaseOrder.delete({ where: { id: existing.id } })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'PURCHASE',
+      action: 'PO_DELETED',
+      message: `Deleted Draft purchase order ${existing.poCode}`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 204,
+    })
     res.status(204).send()
   })
 )
@@ -312,17 +376,23 @@ purchasesRouter.post(
     for (const entry of rawQuantities) {
       const productId =
         typeof entry.productId === 'string' ? entry.productId.trim() : ''
-      const qty = Number(entry.receiveQty)
-      if (!productId || !Number.isFinite(qty) || qty < 0) {
+      if (!productId) {
+        throw new HttpError(400, 'Please enter valid product information.')
+      }
+      const qty = parseValidatedNumber(entry.receiveQty, {
+        fieldName: 'Received quantity',
+        min: 0,
+        max: MAX_NUMERIC_VALUE,
+        maxDecimals: 3,
+      })
+      const nextSum = roundQty((receiveByProduct.get(productId) ?? 0) + qty)
+      if (nextSum > MAX_NUMERIC_VALUE) {
         throw new HttpError(
           400,
-          'Received quantities must be non-negative numbers.'
+          `Received quantity cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
         )
       }
-      receiveByProduct.set(
-        productId,
-        roundQty((receiveByProduct.get(productId) ?? 0) + qty)
-      )
+      receiveByProduct.set(productId, nextSum)
     }
 
     const po = await prisma.purchaseOrder.findFirst({
@@ -473,6 +543,18 @@ purchasesRouter.post(
           include: { items: true; receipts: true }
         }>>
       >
+
+      void logAppEvent({
+        businessId,
+        userId: (req as AuthenticatedRequest).user?.id,
+        category: 'PURCHASE',
+        action: 'PO_RECEIVED',
+        message: `Received ${totalReceivingNow} units for ${updatedPO.poCode} (${updatedPO.status})`,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 200,
+        metadata: { poCode: updatedPO.poCode, receivedUnits: totalReceivingNow },
+      })
 
       res.status(200).json({
         purchaseOrder: serializePurchaseOrder(updatedPO),

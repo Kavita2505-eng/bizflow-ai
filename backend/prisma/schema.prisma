@@ -62,7 +62,7 @@ model Business {
   isActive     Boolean  @default(true)
   nextSaleSeq  Int      @default(1001)
   nextPoSeq    Int      @default(2001)
-  nextOrderSeq Int      @default(1024)
+  nextOrderSeq Int      @default(1)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -78,6 +78,8 @@ model Business {
   orders             Order[]
   customers          Customer[]
   employees          Employee[]
+  appLogs            AppLog[]
+  aiUsageLogs        AIUsageLog[]
 }
 
 model Product {
@@ -317,7 +319,100 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  business    Business     @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  appLogs     AppLog[]
+  aiUsageLogs AIUsageLog[]
 
   @@index([businessId])
+}
+
+enum LogLevel {
+  INFO
+  WARN
+  ERROR
+}
+
+enum LogCategory {
+  AUTH
+  ORDER
+  INVENTORY
+  POS
+  PURCHASE
+  CUSTOMER
+  EMPLOYEE
+  SUPPLIER
+  SETTINGS
+  AI
+  API
+  DATABASE
+  SYSTEM
+}
+
+enum AICapability {
+  CHAT
+  VISION
+  STRUCTURED
+  TOOL_CALL
+}
+
+enum AIRequestStatus {
+  SUCCESS
+  FAILED
+  RATE_LIMITED
+  TIMEOUT
+  FALLBACK
+}
+
+model AppLog {
+  id         String      @id @default(cuid())
+  businessId String?
+  userId     String?
+  category   LogCategory
+  level      LogLevel    @default(INFO)
+  action     String
+  message    String
+  method     String?
+  path       String?
+  statusCode Int?
+  metadata   Json?
+  createdAt  DateTime    @default(now())
+
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+  @@index([category])
+  @@index([level])
+  @@index([createdAt])
+}
+
+model AIUsageLog {
+  id                    String          @id @default(cuid())
+  requestId             String
+  businessId            String
+  userId                String?
+  model                 String
+  provider              String
+  capability            AICapability    @default(CHAT)
+  inputTokens           Int?
+  outputTokens          Int?
+  inputPricePerMillion  Decimal?        @db.Decimal(12, 6)
+  outputPricePerMillion Decimal?        @db.Decimal(12, 6)
+  inputCost             Decimal?        @db.Decimal(14, 8)
+  outputCost            Decimal?        @db.Decimal(14, 8)
+  totalCost             Decimal?        @db.Decimal(14, 8)
+  status                AIRequestStatus
+  httpStatus            Int?
+  durationMs            Int
+  errorDetails          String?
+  createdAt             DateTime        @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  user     User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+  @@index([requestId])
+  @@index([model])
+  @@index([status])
+  @@index([createdAt])
 }

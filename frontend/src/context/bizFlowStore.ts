@@ -70,6 +70,7 @@ export interface BizFlowContextValue {
     input: ReceiveGoodsInput
   ) => Promise<ReceiveGoodsResult>
   addOrder: (order: Omit<Order, 'id'>) => Promise<Order>
+  updateOrder: (id: string, updates: Partial<Omit<Order, 'id'>>) => Promise<Order>
   updateOrderStatus: (id: string, status: OrderStatus) => Promise<void>
   deleteOrder: (id: string) => Promise<void>
   addCustomer: (customer: Omit<Customer, 'id'>) => Promise<Customer>

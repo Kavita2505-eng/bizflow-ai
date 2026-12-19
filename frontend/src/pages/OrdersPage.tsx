@@ -2,21 +2,32 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
+import { useToast } from '../context/toastStore'
 import { formatINR } from '../data/initialData'
-import type { OrderStatus } from '../types/bizflow'
+import type { Order, OrderStatus } from '../types/bizflow'
+import {
+  blockInvalidNumberKeys,
+  MAX_NUMERIC_VALUE,
+  sanitizeUserError,
+  validateNumberInput,
+} from '../utils/validation'
 
 export function OrdersPage() {
-  const { currentUser, orders, products, customers, addOrder, updateOrderStatus, deleteOrder } =
+  const { currentUser, orders, products, customers, addOrder, updateOrder, updateOrderStatus, deleteOrder } =
     useBizFlow()
+  const toast = useToast()
   const isAdmin = currentUser?.role === 'ADMIN'
 
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All')
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [editingOrder, setEditingOrder] = useState<Order | null>(null)
+  const [orderToDelete, setOrderToDelete] = useState<Order | null>(null)
 
   const [customerName, setCustomerName] = useState(customers[0]?.name ?? '')
   const [selectedProduct, setSelectedProduct] = useState(products[0]?.name ?? '')
   const [quantity, setQuantity] = useState('1')
+  const [amountInput, setAmountInput] = useState('')
   const [status, setStatus] = useState<OrderStatus>('Pending')
   const [formError, setFormError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -44,52 +55,114 @@ export function OrdersPage() {
   }, [orders])
 
   const openCreateModal = () => {
+    const firstProd = products[0]
+    setEditingOrder(null)
     setCustomerName(customers[0]?.name ?? '')
-    setSelectedProduct(products[0]?.name ?? '')
+    setSelectedProduct(firstProd?.name ?? '')
     setQuantity('1')
+    setAmountInput(firstProd ? String(firstProd.price) : '0')
     setStatus('Pending')
     setFormError(null)
     setIsModalOpen(true)
   }
 
-  const handleCreateOrder = async (event: FormEvent<HTMLFormElement>) => {
+  const openEditModal = (order: Order) => {
+    setEditingOrder(order)
+    setCustomerName(order.customer)
+    setSelectedProduct(order.product)
+    setQuantity(String(order.quantity))
+    setAmountInput(String(order.amount))
+    setStatus(order.status)
+    setFormError(null)
+    setIsModalOpen(true)
+  }
+
+  const handleSaveOrder = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const trimmedCustomer = customerName.trim()
-    const qty = Number(quantity)
+    const trimmedProduct = selectedProduct.trim()
 
     if (!trimmedCustomer) {
-      setFormError('Please enter or select a customer name.')
+      setFormError('Please enter or pick a customer name.')
       return
     }
-    if (!selectedProduct) {
+    if (!trimmedProduct) {
       setFormError('Please select a product.')
       return
     }
-    if (!Number.isInteger(qty) || qty <= 0) {
-      setFormError('Quantity must be at least 1.')
+
+    const qtyCheck = validateNumberInput(quantity, {
+      fieldName: 'Quantity',
+      min: 1,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 0,
+      integerOnly: true,
+    })
+    if (!qtyCheck.ok) {
+      setFormError(qtyCheck.error)
       return
     }
 
-    const matchedProduct = products.find((p) => p.name === selectedProduct)
-    const unitPrice = matchedProduct?.price ?? 1499
-    const today = new Date().toISOString().slice(0, 10)
+    const matchedProduct = products.find((p) => p.name === trimmedProduct)
+    const fallbackAmount = (matchedProduct?.price ?? 0) * qtyCheck.value
+    const amountRaw = amountInput.trim() ? amountInput : String(fallbackAmount)
+    const amountCheck = validateNumberInput(amountRaw, {
+      fieldName: 'Order amount',
+      min: 0,
+      max: MAX_NUMERIC_VALUE,
+      maxDecimals: 2,
+    })
+    if (!amountCheck.ok) {
+      setFormError(amountCheck.error)
+      return
+    }
+
+    const today = editingOrder?.date ?? new Date().toISOString().slice(0, 10)
 
     setIsSubmitting(true)
     setFormError(null)
     try {
-      await addOrder({
-        customer: trimmedCustomer,
-        product: selectedProduct,
-        quantity: qty,
-        amount: unitPrice * qty,
-        status,
-        date: today,
-      })
+      if (editingOrder) {
+        await updateOrder(editingOrder.id, {
+          customer: trimmedCustomer,
+          product: trimmedProduct,
+          quantity: qtyCheck.value,
+          amount: amountCheck.value,
+          status,
+          date: today,
+        })
+      } else {
+        await addOrder({
+          customer: trimmedCustomer,
+          product: trimmedProduct,
+          quantity: qtyCheck.value,
+          amount: amountCheck.value,
+          status,
+          date: today,
+        })
+      }
       setIsModalOpen(false)
+      setEditingOrder(null)
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to create order.'
-      )
+      const msg = sanitizeUserError(err, 'Unable to save order.')
+      setFormError(msg)
+      toast.error(msg)
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const confirmDeleteOrder = async () => {
+    if (!orderToDelete) return
+    setIsSubmitting(true)
+    setActionError(null)
+    try {
+      await deleteOrder(orderToDelete.id)
+      setOrderToDelete(null)
+    } catch (err) {
+      const msg = sanitizeUserError(err, 'Unable to remove order.')
+      setActionError(msg)
+      toast.error(msg)
     } finally {
       setIsSubmitting(false)
     }
@@ -190,7 +263,9 @@ export function OrdersPage() {
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="empty-table-cell">
-                    No orders match your search criteria.
+                    {orders.length === 0
+                      ? 'No orders yet. Click "+ Create Order" above to record your first customer order (starting at ODR-0001).'
+                      : 'No orders match your search or status filter.'}
                   </td>
                 </tr>
               ) : (
@@ -215,13 +290,11 @@ export function OrdersPage() {
                           void updateOrderStatus(
                             order.id,
                             e.target.value as OrderStatus
-                          ).catch((err: unknown) =>
-                            setActionError(
-                              err instanceof Error
-                                ? err.message
-                                : 'Unable to update order status.'
-                            )
-                          )
+                          ).catch((err: unknown) => {
+                            const msg = sanitizeUserError(err, 'Unable to update order status.')
+                            setActionError(msg)
+                            toast.error(msg)
+                          })
                         }}
                         aria-label={`Change status for ${order.id}`}
                       >
@@ -231,26 +304,24 @@ export function OrdersPage() {
                       </select>
                     </td>
                     <td>
-                      {isAdmin ? (
+                      <div className="table-actions">
                         <button
                           type="button"
-                          className="action-btn delete-btn"
-                          onClick={() => {
-                            setActionError(null)
-                            void deleteOrder(order.id).catch((err: unknown) =>
-                              setActionError(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Unable to delete order.'
-                              )
-                            )
-                          }}
+                          className="action-btn edit-btn"
+                          onClick={() => openEditModal(order)}
                         >
-                          Remove
+                          Edit
                         </button>
-                      ) : (
-                        <span className="subtle-inline-text">—</span>
-                      )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="action-btn delete-btn"
+                            onClick={() => setOrderToDelete(order)}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -262,11 +333,14 @@ export function OrdersPage() {
 
       <Modal
         isOpen={isModalOpen}
-        title="Create New Order"
-        subtitle="Record a new customer order and calculate total automatically."
-        onClose={() => setIsModalOpen(false)}
+        title={editingOrder ? `Edit Order ${editingOrder.id}` : 'Create New Order'}
+        subtitle="Fill in the customer, item, quantity, and total amount (numbers up to 9,999,999)."
+        onClose={() => {
+          setIsModalOpen(false)
+          setEditingOrder(null)
+        }}
       >
-        <form className="modal-form" onSubmit={handleCreateOrder}>
+        <form className="modal-form" onSubmit={handleSaveOrder}>
           {formError && <div className="form-error">{formError}</div>}
 
           <div className="form-field">
@@ -278,7 +352,7 @@ export function OrdersPage() {
               list="customer-options"
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Enter customer name"
+              placeholder="Type or select customer name"
               required
             />
             <datalist id="customer-options">
@@ -294,13 +368,25 @@ export function OrdersPage() {
               id="order-product"
               className="form-select full-width"
               value={selectedProduct}
-              onChange={(e) => setSelectedProduct(e.target.value)}
+              onChange={(e) => {
+                const nextName = e.target.value
+                setSelectedProduct(nextName)
+                const prod = products.find((p) => p.name === nextName)
+                const qNum = Number(quantity)
+                if (prod && Number.isFinite(qNum) && qNum > 0) {
+                  setAmountInput(String(Math.round(prod.price * qNum * 100) / 100))
+                }
+              }}
             >
-              {products.map((p) => (
-                <option key={p.id} value={p.name}>
-                  {p.name} ({formatINR(p.price)})
-                </option>
-              ))}
+              {products.length === 0 ? (
+                <option value="">Add a product in Inventory first</option>
+              ) : (
+                products.map((p) => (
+                  <option key={p.id} value={p.name}>
+                    {p.name} ({formatINR(p.price)})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
@@ -311,41 +397,107 @@ export function OrdersPage() {
                 id="order-qty"
                 type="number"
                 min="1"
+                max={MAX_NUMERIC_VALUE}
+                step="1"
                 className="form-input"
+                placeholder="e.g. 2"
                 value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
+                onKeyDown={blockInvalidNumberKeys}
+                onChange={(e) => {
+                  const nextQty = e.target.value
+                  setQuantity(nextQty)
+                  const prod = products.find((p) => p.name === selectedProduct)
+                  const qNum = Number(nextQty)
+                  if (prod && Number.isFinite(qNum) && qNum > 0) {
+                    setAmountInput(String(Math.round(prod.price * qNum * 100) / 100))
+                  }
+                }}
                 required
               />
             </div>
 
             <div className="form-field">
-              <label htmlFor="order-status">Status</label>
-              <select
-                id="order-status"
-                className="form-select full-width"
-                value={status}
-                onChange={(e) => setStatus(e.target.value as OrderStatus)}
-              >
-                <option value="Pending">Pending</option>
-                <option value="Processing">Processing</option>
-                <option value="Completed">Completed</option>
-              </select>
+              <label htmlFor="order-amount">Total Amount (₹)</label>
+              <input
+                id="order-amount"
+                type="number"
+                min="0"
+                max={MAX_NUMERIC_VALUE}
+                step="0.01"
+                className="form-input"
+                placeholder="e.g. 2998"
+                value={amountInput}
+                onKeyDown={blockInvalidNumberKeys}
+                onChange={(e) => setAmountInput(e.target.value)}
+                required
+              />
             </div>
+          </div>
+
+          <div className="form-field">
+            <label htmlFor="order-status">Status</label>
+            <select
+              id="order-status"
+              className="form-select full-width"
+              value={status}
+              onChange={(e) => setStatus(e.target.value as OrderStatus)}
+            >
+              <option value="Pending">Pending</option>
+              <option value="Processing">Processing</option>
+              <option value="Completed">Completed</option>
+            </select>
           </div>
 
           <div className="modal-footer">
             <button
               type="button"
               className="secondary-btn"
-              onClick={() => setIsModalOpen(false)}
+              onClick={() => {
+                setIsModalOpen(false)
+                setEditingOrder(null)
+              }}
             >
               Cancel
             </button>
             <button type="submit" className="primary-btn" disabled={isSubmitting}>
-              {isSubmitting ? 'Creating...' : 'Create Order'}
+              {isSubmitting
+                ? 'Saving...'
+                : editingOrder
+                  ? 'Save Changes'
+                  : 'Create Order'}
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(orderToDelete)}
+        title="Confirm Order Removal"
+        subtitle="Please confirm before deleting this order."
+        onClose={() => setOrderToDelete(null)}
+      >
+        <p className="confirm-text">
+          Are you sure you want to delete order{' '}
+          <strong>{orderToDelete?.id}</strong> for{' '}
+          <strong>{orderToDelete?.customer}</strong>? This action cannot be undone.
+        </p>
+        <div className="modal-footer">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => setOrderToDelete(null)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="danger-btn"
+            disabled={isSubmitting}
+            onClick={confirmDeleteOrder}
+          >
+            {isSubmitting ? 'Removing...' : 'Delete Order'}
+          </button>
+        </div>
       </Modal>
     </>
   )

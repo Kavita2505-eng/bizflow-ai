@@ -4,15 +4,31 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   createUserApi,
   deleteTeamUserApi,
+  fetchAIUsageApi,
+  fetchAppLogsApi,
   fetchUsersApi,
   resetTeamUserPasswordApi,
   updateTeamUserRoleApi,
 } from '../api/bizflowApi'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
-import type { AuthRole, AuthUser, PlanTier } from '../types/bizflow'
+import { useToast } from '../context/toastStore'
+import type {
+  AIUsageLogEntry,
+  AIUsageResponse,
+  AppLogEntry,
+  AuthRole,
+  AuthUser,
+  PlanTier,
+} from '../types/bizflow'
+import {
+  MAX_NUMERIC_VALUE,
+  blockInvalidNumberKeys,
+  sanitizeUserError,
+  validateNumberInput,
+} from '../utils/validation'
 
-type SettingsTab = 'profile' | 'alerts' | 'billing' | 'team'
+type SettingsTab = 'profile' | 'alerts' | 'billing' | 'team' | 'logs'
 
 const PLANS: Array<{
   tier: PlanTier
@@ -69,10 +85,14 @@ export function SettingsPage() {
 function SettingsPageContent() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { currentUser, settings, updateSettings, resetDemoData } = useBizFlow()
+  const toast = useToast()
 
   const tabParam = searchParams.get('tab')
   const activeTab: SettingsTab =
-    tabParam === 'alerts' || tabParam === 'billing' || tabParam === 'team'
+    tabParam === 'alerts' ||
+    tabParam === 'billing' ||
+    tabParam === 'team' ||
+    tabParam === 'logs'
       ? tabParam
       : 'profile'
 
@@ -97,6 +117,18 @@ function SettingsPageContent() {
   const [resetTargetUser, setResetTargetUser] = useState<AuthUser | null>(null)
   const [resetPasswordInput, setResetPasswordInput] = useState('')
   const [resetPasswordError, setResetPasswordError] = useState<string | null>(null)
+  const [userToDelete, setUserToDelete] = useState<AuthUser | null>(null)
+
+  const [appLogs, setAppLogs] = useState<AppLogEntry[]>([])
+  const [aiUsageLogs, setAiUsageLogs] = useState<AIUsageLogEntry[]>([])
+  const [aiUsageSummary, setAiUsageSummary] = useState<AIUsageResponse['summary'] | null>(null)
+  const [logsSearch, setLogsSearch] = useState('')
+  const [logsCategoryFilter, setLogsCategoryFilter] = useState('ALL')
+  const [aiStatusFilter, setAiStatusFilter] = useState('ALL')
+  const [loadedLogsKey, setLoadedLogsKey] = useState<string | null>(null)
+
+  const currentLogsKey = `${logsSearch.trim()}|${logsCategoryFilter}|${aiStatusFilter}`
+  const isLoadingLogs = activeTab === 'logs' && loadedLogsKey !== currentLogsKey
 
   const isLoadingTeam = activeTab === 'team' && !hasLoadedTeam
 
@@ -113,7 +145,7 @@ function SettingsPageContent() {
       .catch((err: unknown) => {
         if (active) {
           setErrorMessage(
-            err instanceof Error ? err.message : 'Unable to load team accounts.'
+            sanitizeUserError(err, 'Unable to load team accounts.')
           )
           setHasLoadedTeam(true)
         }
@@ -123,6 +155,39 @@ function SettingsPageContent() {
     }
   }, [activeTab, currentUser?.role])
 
+  useEffect(() => {
+    if (activeTab !== 'logs' || currentUser?.role !== 'ADMIN') return
+    let active = true
+    void Promise.all([
+      fetchAppLogsApi({
+        q: logsSearch.trim() || undefined,
+        category: logsCategoryFilter === 'ALL' ? undefined : logsCategoryFilter,
+        limit: 50,
+      }),
+      fetchAIUsageApi({
+        q: logsSearch.trim() || undefined,
+        status: aiStatusFilter === 'ALL' ? undefined : aiStatusFilter,
+        limit: 50,
+      }),
+    ])
+      .then(([appRes, aiRes]) => {
+        if (!active) return
+        setAppLogs(appRes)
+        setAiUsageLogs(aiRes.logs)
+        setAiUsageSummary(aiRes.summary)
+        setLoadedLogsKey(currentLogsKey)
+      })
+      .catch((err: unknown) => {
+        if (active) {
+          toast.error(sanitizeUserError(err, 'Unable to load activity and AI cost logs.'))
+          setLoadedLogsKey(currentLogsKey)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [activeTab, aiStatusFilter, currentLogsKey, currentUser?.role, logsCategoryFilter, logsSearch, toast])
+
   const switchTab = (tab: SettingsTab) => {
     setSearchParams({ tab })
   }
@@ -130,6 +195,7 @@ function SettingsPageContent() {
   const showToast = (msg: string) => {
     setErrorMessage(null)
     setSaveMessage(msg)
+    toast.success(msg)
     setTimeout(() => setSaveMessage(null), 3000)
   }
 
@@ -156,17 +222,27 @@ function SettingsPageContent() {
 
   const handleAlertsSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const threshold = Math.max(1, Number(lowStockThreshold) || 10)
+    const check = validateNumberInput(lowStockThreshold, {
+      fieldName: 'Low stock alert threshold',
+      min: 1,
+      maxDecimals: 0,
+      integerOnly: true,
+    })
+    if (!check.ok) {
+      setErrorMessage(check.error)
+      toast.warning(check.error)
+      return
+    }
     setIsSaving(true)
     setErrorMessage(null)
     try {
       await updateSettings({
-        lowStockThreshold: threshold,
+        lowStockThreshold: check.value,
       })
       showToast('Alert threshold updated!')
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to save preferences.'
+        sanitizeUserError(err, 'Unable to save preferences.')
       )
     } finally {
       setIsSaving(false)
@@ -308,6 +384,13 @@ function SettingsPageContent() {
           >
             Plans &amp; Billing
           </button>
+          <button
+            type="button"
+            className={`tab-pill${activeTab === 'logs' ? ' active' : ''}`}
+            onClick={() => switchTab('logs')}
+          >
+            Activity &amp; AI Cost Logs
+          </button>
         </div>
         {saveMessage && <span className="save-toast">{saveMessage}</span>}
       </div>
@@ -385,10 +468,17 @@ function SettingsPageContent() {
                 id="low-stock-threshold"
                 type="number"
                 min="1"
+                max={MAX_NUMERIC_VALUE}
+                step="1"
                 className="form-input"
+                placeholder="e.g. 10 (up to 9,999,999)"
+                onKeyDown={blockInvalidNumberKeys}
                 value={lowStockThreshold}
                 onChange={(e) => setLowStockThreshold(e.target.value)}
               />
+              <small className="input-hint">
+                You will get a reminder when stock falls below this number.
+              </small>
             </div>
 
             <label className="checkbox-row">
@@ -575,9 +665,7 @@ function SettingsPageContent() {
                                 type="button"
                                 className="action-btn delete-btn"
                                 disabled={isBusy}
-                                onClick={() => {
-                                  void handleDeleteTeamUser(u)
-                                }}
+                                onClick={() => setUserToDelete(u)}
                               >
                                 Remove
                               </button>
@@ -637,6 +725,240 @@ function SettingsPageContent() {
           })}
         </div>
       )}
+      {activeTab === 'logs' && (
+        <div className="settings-alerts-wrap">
+          <div className="logs-summary-grid">
+            <article className="metric-card">
+              <div className="metric-label">AI Requests</div>
+              <div className="metric-value">
+                {aiUsageSummary?.totalRequests ?? 0}
+              </div>
+              <small className="input-hint">
+                Logged AI completions &amp; fallback attempts
+              </small>
+            </article>
+            <article className="metric-card">
+              <div className="metric-label">Tokens Used</div>
+              <div className="metric-value">
+                {(
+                  (aiUsageSummary?.totalInputTokens ?? 0) +
+                  (aiUsageSummary?.totalOutputTokens ?? 0)
+                ).toLocaleString()}
+              </div>
+              <small className="input-hint">
+                In: {(aiUsageSummary?.totalInputTokens ?? 0).toLocaleString()} · Out:{' '}
+                {(aiUsageSummary?.totalOutputTokens ?? 0).toLocaleString()}
+              </small>
+            </article>
+            <article className="metric-card">
+              <div className="metric-label">Tracked AI Cost (USD)</div>
+              <div className="metric-value">
+                {aiUsageSummary && aiUsageSummary.totalCost !== null
+                  ? `$${aiUsageSummary.totalCost.toFixed(6)}`
+                  : 'Unavailable'}
+              </div>
+              <small className="input-hint">
+                Using verified provider pricing (null if unavailable)
+              </small>
+            </article>
+          </div>
+
+          <div className="logs-filter-bar">
+            <input
+              type="search"
+              className="form-input"
+              placeholder="Search logs by action, model, or message..."
+              value={logsSearch}
+              onChange={(e) => setLogsSearch(e.target.value)}
+            />
+            <select
+              aria-label="Filter application log category"
+              className="form-select"
+              value={logsCategoryFilter}
+              onChange={(e) => setLogsCategoryFilter(e.target.value)}
+            >
+              <option value="ALL">All Event Categories</option>
+              <option value="AUTH">Auth</option>
+              <option value="ORDER">Orders</option>
+              <option value="PRODUCT">Inventory</option>
+              <option value="SALE">POS Sales</option>
+              <option value="PURCHASE">Purchases</option>
+              <option value="CUSTOMER">Customers</option>
+              <option value="AI">AI</option>
+              <option value="SYSTEM">System</option>
+              <option value="DATABASE">Database</option>
+            </select>
+            <select
+              aria-label="Filter AI request status"
+              className="form-select"
+              value={aiStatusFilter}
+              onChange={(e) => setAiStatusFilter(e.target.value)}
+            >
+              <option value="ALL">All AI Statuses</option>
+              <option value="SUCCESS">Success</option>
+              <option value="FALLBACK">Fallback</option>
+              <option value="RATE_LIMITED">Rate Limited</option>
+              <option value="TIMEOUT">Timeout</option>
+              <option value="FAILED">Failed</option>
+            </select>
+          </div>
+
+          <h4>AI Usage &amp; Cost History</h4>
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>TIME</th>
+                  <th>MODEL</th>
+                  <th>TYPE</th>
+                  <th>TOKENS (IN / OUT)</th>
+                  <th>COST (USD)</th>
+                  <th>SPEED</th>
+                  <th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoadingLogs ? (
+                  <tr>
+                    <td colSpan={7} className="empty-table-cell">
+                      Loading AI usage records...
+                    </td>
+                  </tr>
+                ) : aiUsageLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="empty-table-cell">
+                      No AI usage records found for this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  aiUsageLogs.map((row) => (
+                    <tr key={row.id}>
+                      <td>{new Date(row.createdAt).toLocaleString()}</td>
+                      <td>
+                        <strong>{row.model}</strong>
+                        <div className="input-hint">{row.provider}</div>
+                      </td>
+                      <td>{row.capability}</td>
+                      <td>
+                        {row.inputTokens !== null || row.outputTokens !== null
+                          ? `${row.inputTokens ?? '—'} / ${row.outputTokens ?? '—'}`
+                          : 'Unavailable'}
+                      </td>
+                      <td>
+                        {row.totalCost !== null
+                          ? `$${row.totalCost.toFixed(6)}`
+                          : 'Unavailable'}
+                      </td>
+                      <td>{row.durationMs} ms</td>
+                      <td>
+                        <span
+                          className={`status ${
+                            row.status === 'SUCCESS' || row.status === 'FALLBACK'
+                              ? 'completed'
+                              : 'pending'
+                          }`}
+                        >
+                          {row.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <h4>Business Activity &amp; System Events</h4>
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>TIME</th>
+                  <th>CATEGORY</th>
+                  <th>LEVEL</th>
+                  <th>ACTION</th>
+                  <th>MESSAGE</th>
+                </tr>
+              </thead>
+              <tbody>
+                {isLoadingLogs ? (
+                  <tr>
+                    <td colSpan={5} className="empty-table-cell">
+                      Loading activity logs...
+                    </td>
+                  </tr>
+                ) : appLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="empty-table-cell">
+                      No activity logs match this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  appLogs.map((entry) => (
+                    <tr key={entry.id}>
+                      <td>{new Date(entry.createdAt).toLocaleString()}</td>
+                      <td>{entry.category}</td>
+                      <td>
+                        <span
+                          className={`status ${
+                            entry.level === 'ERROR'
+                              ? 'pending'
+                              : entry.level === 'WARN'
+                                ? 'processing'
+                                : 'completed'
+                          }`}
+                        >
+                          {entry.level}
+                        </span>
+                      </td>
+                      <td>
+                        <strong>{entry.action}</strong>
+                      </td>
+                      <td>{entry.message}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <Modal
+        isOpen={Boolean(userToDelete)}
+        title="Remove Team Account"
+        subtitle="Please confirm before removing access."
+        onClose={() => setUserToDelete(null)}
+      >
+        <div className="modal-form">
+          <p className="confirm-message">
+            Remove <strong>{userToDelete?.name}</strong> ({userToDelete?.email}) from your workspace? They will be signed out right away.
+          </p>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setUserToDelete(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="danger-btn"
+              disabled={Boolean(userToDelete && busyUserId === userToDelete.id)}
+              onClick={() => {
+                if (!userToDelete) return
+                const target = userToDelete
+                setUserToDelete(null)
+                void handleDeleteTeamUser(target)
+              }}
+            >
+              Remove Account
+            </button>
+          </div>
+        </div>
+      </Modal>
+
       <Modal
         isOpen={Boolean(resetTargetUser)}
         title="Reset Team Member Password"

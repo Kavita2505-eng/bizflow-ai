@@ -1,4 +1,6 @@
 import type {
+  AIUsageResponse,
+  AppLogEntry,
   AuthRole,
   AuthUser,
   BusinessSettings,
@@ -15,6 +17,7 @@ import type {
   Sale,
   Supplier,
 } from '../types/bizflow'
+import { sanitizeUserError } from '../utils/validation'
 
 const rawApiUrl = (import.meta.env.VITE_API_URL ?? '').trim().replace(/\/+$/, '')
 const normalizedOrigin = rawApiUrl.replace(/\/api$/i, '')
@@ -71,14 +74,19 @@ export interface BootstrapPayload {
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getStoredAuthToken()
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: {
-      ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init?.headers,
-    },
-  })
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        ...(init?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init?.headers,
+      },
+    })
+  } catch {
+    throw new Error('Unable to connect right now. Please try again.')
+  }
 
   if (response.status === 204) {
     return undefined as T
@@ -92,17 +100,25 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
       payload = JSON.parse(text) as Record<string, unknown>
     } catch {
       if (!response.ok) {
-        throw new Error(`Request failed (${response.status})`)
+        throw new Error(
+          response.status >= 500
+            ? 'Something went wrong. Please try again.'
+            : 'Unable to complete that request. Please check your details.'
+        )
       }
-      throw new Error('Server returned an unexpected non-JSON response.')
+      throw new Error('Something went wrong. Please try again.')
     }
   }
 
   if (!response.ok) {
-    const message =
-      payload && typeof payload.error === 'string'
-        ? payload.error
-        : `Request failed (${response.status})`
+    const rawMsg =
+      payload && typeof payload.error === 'string' ? payload.error : ''
+    const message = sanitizeUserError(
+      rawMsg,
+      response.status >= 500
+        ? 'Something went wrong. Please try again.'
+        : 'Unable to complete that action. Please try again.'
+    )
     if (
       response.status === 401 &&
       !path.startsWith('/auth/login') &&
@@ -312,6 +328,13 @@ export function createOrderApi(order: Omit<Order, 'id'>) {
   })
 }
 
+export function updateOrderApi(id: string, updates: Partial<Omit<Order, 'id'>>) {
+  return apiRequest<Order>(`/orders/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(updates),
+  })
+}
+
 export function updateOrderStatusApi(id: string, status: OrderStatus) {
   return apiRequest<Order>(`/orders/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
@@ -379,18 +402,68 @@ export function resetDemoDataApi() {
 }
 
 export interface AIChatResponse {
+  requestId: string
   reply: string
   model: string
   provider: 'openrouter' | 'local-fallback'
+  capability?: 'CHAT' | 'VISION' | 'STRUCTURED' | 'TOOL_CALL'
   fallbackUsed: boolean
+  usage?: {
+    inputTokens: number | null
+    outputTokens: number | null
+    totalCost: number | null
+  }
 }
 
 export function askAIAssistantApi(
   prompt: string,
-  history: Array<{ role: 'user' | 'assistant'; content: string }> = []
+  history: Array<{ role: 'user' | 'assistant'; content: string }> = [],
+  imageDataUrl?: string
 ) {
   return apiRequest<AIChatResponse>('/ai/chat', {
     method: 'POST',
-    body: JSON.stringify({ prompt, history }),
+    body: JSON.stringify({
+      prompt,
+      history,
+      ...(imageDataUrl ? { imageDataUrl } : {}),
+    }),
   })
+}
+
+export function fetchAppLogsApi(filters?: {
+  q?: string
+  category?: string
+  level?: string
+  limit?: number
+}) {
+  const params = new URLSearchParams()
+  if (filters?.q?.trim()) params.set('q', filters.q.trim())
+  if (filters?.category && filters.category !== 'ALL') {
+    params.set('category', filters.category)
+  }
+  if (filters?.level && filters.level !== 'ALL') {
+    params.set('level', filters.level)
+  }
+  if (filters?.limit) params.set('limit', String(filters.limit))
+  const qs = params.toString()
+  return apiRequest<AppLogEntry[]>(`/logs${qs ? `?${qs}` : ''}`)
+}
+
+export function fetchAIUsageApi(filters?: {
+  q?: string
+  status?: string
+  capability?: string
+  limit?: number
+}) {
+  const params = new URLSearchParams()
+  if (filters?.q?.trim()) params.set('q', filters.q.trim())
+  if (filters?.status && filters.status !== 'ALL') {
+    params.set('status', filters.status)
+  }
+  if (filters?.capability && filters.capability !== 'ALL') {
+    params.set('capability', filters.capability)
+  }
+  if (filters?.limit) params.set('limit', String(filters.limit))
+  const qs = params.toString()
+  return apiRequest<AIUsageResponse>(`/ai/usage${qs ? `?${qs}` : ''}`)
 }

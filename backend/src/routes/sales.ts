@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import { PaymentMethod, ProductUnit } from '@prisma/client'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
+import { logAppEvent } from '../lib/logger.js'
 import { prisma } from '../lib/prisma.js'
 import {
   roundMoney,
@@ -8,7 +9,8 @@ import {
   serializeCustomer,
   serializeSale,
 } from '../lib/serializers.js'
-import { requireBusinessId } from '../middleware/auth.js'
+import { MAX_NUMERIC_VALUE, parseValidatedNumber } from '../lib/validation.js'
+import { type AuthenticatedRequest, requireBusinessId } from '../middleware/auth.js'
 
 export const salesRouter = Router()
 
@@ -59,17 +61,26 @@ salesRouter.post(
     for (const line of rawItems) {
       const productId =
         typeof line.productId === 'string' ? line.productId.trim() : ''
-      const quantity = Number(line.quantity)
-      if (!productId || !Number.isFinite(quantity) || quantity <= 0) {
+      if (!productId) {
         throw new HttpError(
           400,
-          'All cart items must include a valid productId and quantity greater than 0.'
+          'All cart items must include a valid product.'
         )
       }
-      qtyByProduct.set(
-        productId,
-        roundQty((qtyByProduct.get(productId) ?? 0) + quantity)
-      )
+      const quantity = parseValidatedNumber(line.quantity, {
+        fieldName: 'Cart quantity',
+        min: 0.001,
+        max: MAX_NUMERIC_VALUE,
+        maxDecimals: 3,
+      })
+      const nextTotalQty = roundQty((qtyByProduct.get(productId) ?? 0) + quantity)
+      if (nextTotalQty > MAX_NUMERIC_VALUE) {
+        throw new HttpError(
+          400,
+          `Quantity cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
+        )
+      }
+      qtyByProduct.set(productId, nextTotalQty)
     }
 
     const paymentReference =
@@ -144,6 +155,13 @@ salesRouter.post(
       })
 
       const unitPrice = Number(product.price)
+      const lineTotal = roundMoney(unitPrice * requestedQty)
+      if (lineTotal > MAX_NUMERIC_VALUE) {
+        throw new HttpError(
+          400,
+          `Line amount for "${product.name}" cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
+        )
+      }
       saleItemCreates.push({
         productId: product.id,
         productName: product.name,
@@ -151,13 +169,19 @@ salesRouter.post(
         unit: product.unit,
         unitPrice,
         quantity: requestedQty,
-        lineTotal: roundMoney(unitPrice * requestedQty),
+        lineTotal,
       })
     }
 
     const subtotal = roundMoney(
       saleItemCreates.reduce((sum, item) => sum + item.lineTotal, 0)
     )
+    if (subtotal > MAX_NUMERIC_VALUE) {
+      throw new HttpError(
+        400,
+        `Total bill amount cannot exceed ${MAX_NUMERIC_VALUE.toLocaleString('en-IN')}.`
+      )
+    }
 
     const paymentStatus =
       paymentMethod === PaymentMethod.Cash
@@ -268,6 +292,18 @@ salesRouter.post(
           return { createdSale: sale, updatedCustomer: customer }
         }
       )
+
+      void logAppEvent({
+        businessId,
+        userId: (req as AuthenticatedRequest).user?.id,
+        category: 'POS',
+        action: 'POS_SALE_COMPLETED',
+        message: `Completed POS bill ${createdSale.saleCode} (${createdSale.paymentMethod})`,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: 201,
+        metadata: { saleCode: createdSale.saleCode, totalAmount: Number(createdSale.totalAmount) },
+      })
 
       res.status(201).json({
         ...serializeSale(createdSale),

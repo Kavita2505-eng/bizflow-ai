@@ -197,3 +197,47 @@ export interface ReceiveGoodsInput {
 export type ReceiveGoodsResult =
   | { ok: true; purchaseOrder: PurchaseOrder; receivedUnits: number }
   | { ok: false; error: string }
+
+export interface AppLogEntry {
+  id: string
+  category: string
+  level: 'INFO' | 'WARN' | 'ERROR'
+  action: string
+  message: string
+  method: string | null
+  path: string | null
+  statusCode: number | null
+  createdAt: string
+}
+
+export interface AIUsageLogEntry {
+  id: string
+  requestId: string
+  userId: string | null
+  model: string
+  provider: string
+  capability: 'CHAT' | 'VISION' | 'STRUCTURED' | 'TOOL_CALL'
+  inputTokens: number | null
+  outputTokens: number | null
+  inputPricePerMillion: number | null
+  outputPricePerMillion: number | null
+  inputCost: number | null
+  outputCost: number | null
+  totalCost: number | null
+  status: 'SUCCESS' | 'FAILED' | 'RATE_LIMITED' | 'TIMEOUT' | 'FALLBACK'
+  httpStatus: number | null
+  durationMs: number
+  errorDetails: string | null
+  createdAt: string
+}
+
+export interface AIUsageResponse {
+  summary: {
+    totalRequests: number
+    totalInputTokens: number | null
+    totalOutputTokens: number | null
+    totalCost: number | null
+    avgDurationMs: number
+  }
+  logs: AIUsageLogEntry[]
+}

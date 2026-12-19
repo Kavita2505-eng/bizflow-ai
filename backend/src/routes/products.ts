@@ -1,9 +1,11 @@
 import { Router } from 'express'
 import { ProductUnit, UserRole } from '@prisma/client'
 import { asyncHandler, HttpError } from '../lib/httpError.js'
+import { logAppEvent } from '../lib/logger.js'
 import { prisma } from '../lib/prisma.js'
-import { roundMoney, roundQty, serializeProduct } from '../lib/serializers.js'
-import { requireBusinessId, requireRole } from '../middleware/auth.js'
+import { serializeProduct } from '../lib/serializers.js'
+import { MAX_NUMERIC_VALUE, parseValidatedNumber } from '../lib/validation.js'
+import { type AuthenticatedRequest, requireBusinessId, requireRole } from '../middleware/auth.js'
 
 export const productsRouter = Router()
 
@@ -29,50 +31,48 @@ function validateProductPayload(body: Record<string, unknown>) {
     typeof body.category === 'string' && body.category.trim()
       ? body.category.trim()
       : 'Other'
-  const price = Number(body.price)
-  const stock = Number(body.stock)
   const unit = resolveUnit(
     name,
     sku,
     typeof body.unit === 'string' ? body.unit : undefined
   )
-  const purchaseCost =
-    body.purchaseCost !== undefined && body.purchaseCost !== null
-      ? Number(body.purchaseCost)
-      : undefined
 
   if (!name) throw new HttpError(400, 'Please enter a product name.')
-  if (!sku) throw new HttpError(400, 'Please enter a valid SKU.')
-  if (!Number.isFinite(price) || price < 0) {
-    throw new HttpError(400, 'Price must be a valid non-negative number.')
-  }
-  if (
-    !Number.isFinite(stock) ||
-    stock < 0 ||
-    (unit === ProductUnit.piece && !Number.isInteger(stock))
-  ) {
-    throw new HttpError(
-      400,
-      unit === ProductUnit.piece
-        ? 'Stock for piece items must be a valid whole number (0 or greater).'
-        : 'Stock must be a valid number (0 or greater).'
-    )
-  }
-  if (
-    purchaseCost !== undefined &&
-    (!Number.isFinite(purchaseCost) || purchaseCost < 0)
-  ) {
-    throw new HttpError(400, 'Purchase cost must be a valid non-negative number.')
-  }
+  if (!sku) throw new HttpError(400, 'Please enter a valid product code (SKU).')
+
+  const price = parseValidatedNumber(body.price, {
+    fieldName: 'Selling price',
+    min: 0,
+    max: MAX_NUMERIC_VALUE,
+    maxDecimals: 2,
+  })
+  const stock = parseValidatedNumber(body.stock, {
+    fieldName: `Stock quantity (${unit})`,
+    min: 0,
+    max: MAX_NUMERIC_VALUE,
+    maxDecimals: unit === ProductUnit.piece ? 0 : 3,
+    integerOnly: unit === ProductUnit.piece,
+  })
+  const purchaseCost =
+    body.purchaseCost !== undefined &&
+    body.purchaseCost !== null &&
+    body.purchaseCost !== ''
+      ? parseValidatedNumber(body.purchaseCost, {
+          fieldName: 'Purchase cost',
+          min: 0,
+          max: MAX_NUMERIC_VALUE,
+          maxDecimals: 2,
+        })
+      : undefined
 
   return {
     name,
     sku,
     category,
     unit,
-    price: roundMoney(price),
-    stock: roundQty(stock),
-    purchaseCost: purchaseCost !== undefined ? roundMoney(purchaseCost) : undefined,
+    price,
+    stock,
+    purchaseCost,
   }
 }
 
@@ -122,6 +122,16 @@ productsRouter.post(
           : {}),
       },
     })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'INVENTORY',
+      action: 'PRODUCT_CREATED',
+      message: `Added product ${created.name} (${created.sku})`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 201,
+    })
     res.status(201).json(serializeProduct(created))
   })
 )
@@ -163,6 +173,16 @@ productsRouter.put(
           : {}),
       },
     })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'INVENTORY',
+      action: 'PRODUCT_UPDATED',
+      message: `Updated product ${updated.name} (${updated.sku})`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 200,
+    })
     res.json(serializeProduct(updated))
   })
 )
@@ -175,12 +195,22 @@ productsRouter.delete(
     const id = String(req.params.id)
     const existing = await prisma.product.findFirst({
       where: { id, businessId },
-      select: { id: true },
+      select: { id: true, name: true, sku: true },
     })
     if (!existing) {
       throw new HttpError(404, 'Product not found.')
     }
     await prisma.product.delete({ where: { id } })
+    void logAppEvent({
+      businessId,
+      userId: (req as AuthenticatedRequest).user?.id,
+      category: 'INVENTORY',
+      action: 'PRODUCT_DELETED',
+      message: `Deleted product ${existing.name} (${existing.sku})`,
+      method: req.method,
+      path: req.originalUrl,
+      statusCode: 204,
+    })
     res.status(204).send()
   })
 )

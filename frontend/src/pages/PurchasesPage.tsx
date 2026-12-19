@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Modal } from '../components/Modal'
 import { useBizFlow } from '../context/bizFlowStore'
+import { useToast } from '../context/toastStore'
 import { formatINR, getProductUnit } from '../data/initialData'
 import type {
   ProductUnit,
@@ -10,6 +11,12 @@ import type {
   PurchasePaymentStatus,
   Supplier,
 } from '../types/bizflow'
+import {
+  MAX_NUMERIC_VALUE,
+  blockInvalidNumberKeys,
+  sanitizeUserError,
+  validateNumberInput,
+} from '../utils/validation'
 
 type PurchasesTab = 'orders' | 'alerts' | 'suppliers'
 
@@ -60,6 +67,7 @@ export function PurchasesPage() {
     deletePurchaseOrder,
     receivePurchaseGoods,
   } = useBizFlow()
+  const toast = useToast()
   const isAdmin = currentUser?.role === 'ADMIN'
 
   const [activeTab, setActiveTab] = useState<PurchasesTab>('orders')
@@ -69,6 +77,8 @@ export function PurchasesPage() {
   const [bannerMessage, setBannerMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [poToDelete, setPoToDelete] = useState<PurchaseOrder | null>(null)
+  const [supplierToDelete, setSupplierToDelete] = useState<Supplier | null>(null)
 
   // Supplier Modal
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false)
@@ -332,12 +342,44 @@ export function PurchasesPage() {
       return
     }
 
-    const parsedItems = poLines.map((line) => ({
-      productId: line.productId,
-      unit: line.unit,
-      orderedQty: Number(line.orderedQty),
-      purchasePrice: Number(line.purchasePrice),
-    }))
+    const parsedItems: Array<{
+      productId: string
+      unit: ProductUnit
+      orderedQty: number
+      purchasePrice: number
+    }> = []
+
+    for (let i = 0; i < poLines.length; i += 1) {
+      const line = poLines[i]
+      const decimals = line.unit === 'piece' ? 0 : 3
+      const qtyCheck = validateNumberInput(line.orderedQty, {
+        fieldName: `Line ${i + 1} quantity`,
+        min: line.unit === 'piece' ? 1 : 0.001,
+        maxDecimals: decimals,
+        integerOnly: line.unit === 'piece',
+      })
+      if (!qtyCheck.ok) {
+        setPoError(qtyCheck.error)
+        toast.warning(qtyCheck.error)
+        return
+      }
+      const priceCheck = validateNumberInput(line.purchasePrice, {
+        fieldName: `Line ${i + 1} purchase price`,
+        min: 0,
+        maxDecimals: 2,
+      })
+      if (!priceCheck.ok) {
+        setPoError(priceCheck.error)
+        toast.warning(priceCheck.error)
+        return
+      }
+      parsedItems.push({
+        productId: line.productId,
+        unit: line.unit,
+        orderedQty: qtyCheck.value,
+        purchasePrice: priceCheck.value,
+      })
+    }
 
     setIsSubmitting(true)
     try {
@@ -382,10 +424,28 @@ export function PurchasesPage() {
     if (!receivingPO) return
     setReceiveError(null)
 
-    const quantities = receivingPO.items.map((item) => ({
-      productId: item.productId,
-      receiveQty: Number(receiveQuantities[item.productId] ?? '0'),
-    }))
+    const quantities: Array<{ productId: string; receiveQty: number }> = []
+    for (const item of receivingPO.items) {
+      const remaining = Math.max(0, item.orderedQty - item.receivedQty)
+      const rawVal = receiveQuantities[item.productId] ?? '0'
+      const decimals = item.unit === 'piece' ? 0 : 3
+      const check = validateNumberInput(rawVal, {
+        fieldName: `Receive quantity for ${item.productName}`,
+        min: 0,
+        max: Math.min(MAX_NUMERIC_VALUE, remaining),
+        maxDecimals: decimals,
+        integerOnly: item.unit === 'piece',
+      })
+      if (!check.ok) {
+        setReceiveError(check.error)
+        toast.warning(check.error)
+        return
+      }
+      quantities.push({
+        productId: item.productId,
+        receiveQty: check.value,
+      })
+    }
 
     setIsSubmitting(true)
     try {
@@ -412,7 +472,7 @@ export function PurchasesPage() {
   return (
     <>
       <div className="local-storage-banner">
-        <strong>Connected to PostgreSQL API:</strong> Suppliers, purchase orders, receiving records, and payment statuses are saved in Supabase PostgreSQL. No automated supplier messaging or live payment gateway is connected.
+        <strong>Stock &amp; Supplier Sync:</strong> Suppliers, purchase orders, and stock receipts are saved automatically. Automated supplier messaging and online payments are not connected yet.
       </div>
 
       {actionError && (
@@ -691,17 +751,7 @@ export function PurchasesPage() {
                               <button
                                 type="button"
                                 className="action-btn delete-btn"
-                                onClick={() => {
-                                  setActionError(null)
-                                  void deletePurchaseOrder(po.id).catch(
-                                    (err: unknown) =>
-                                      setActionError(
-                                        err instanceof Error
-                                          ? err.message
-                                          : 'Unable to delete purchase order.'
-                                      )
-                                  )
-                                }}
+                                onClick={() => setPoToDelete(po)}
                               >
                                 Delete
                               </button>
@@ -898,16 +948,7 @@ export function PurchasesPage() {
                             <button
                               type="button"
                               className="action-btn delete-btn"
-                              onClick={() => {
-                                setActionError(null)
-                                void deleteSupplier(sup.id).catch((err: unknown) =>
-                                  setActionError(
-                                    err instanceof Error
-                                      ? err.message
-                                      : 'Unable to delete supplier.'
-                                  )
-                                )
-                              }}
+                              onClick={() => setSupplierToDelete(sup)}
                             >
                               Delete
                             </button>
@@ -1183,9 +1224,12 @@ export function PurchasesPage() {
                       <label>Ordered Qty</label>
                       <input
                         type="number"
-                        min={line.unit === 'piece' ? '1' : '0.1'}
+                        min={line.unit === 'piece' ? '1' : '0.001'}
+                        max={MAX_NUMERIC_VALUE}
                         step={line.unit === 'piece' ? '1' : '0.1'}
+                        placeholder="e.g. 10 (max 9,999,999)"
                         className="form-input"
+                        onKeyDown={blockInvalidNumberKeys}
                         value={line.orderedQty}
                         onChange={(e) =>
                           setPoLines((prev) =>
@@ -1206,8 +1250,11 @@ export function PurchasesPage() {
                       <input
                         type="number"
                         min="0"
-                        step="1"
+                        max={MAX_NUMERIC_VALUE}
+                        step="0.01"
+                        placeholder="e.g. 250.00 (max 9,999,999)"
                         className="form-input"
+                        onKeyDown={blockInvalidNumberKeys}
                         value={line.purchasePrice}
                         onChange={(e) =>
                           setPoLines((prev) =>
@@ -1314,9 +1361,10 @@ export function PurchasesPage() {
                           <input
                             type="number"
                             min="0"
-                            max={remaining}
+                            max={Math.min(MAX_NUMERIC_VALUE, remaining)}
                             step={item.unit === 'piece' ? '1' : '0.1'}
                             className="qty-input receive-qty-input"
+                            onKeyDown={blockInvalidNumberKeys}
                             value={receiveQuantities[item.productId] ?? '0'}
                             disabled={remaining === 0}
                             onChange={(e) =>
@@ -1454,6 +1502,85 @@ export function PurchasesPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(poToDelete)}
+        title="Delete Draft Purchase Order"
+        subtitle="Please confirm before deleting this draft order."
+        onClose={() => setPoToDelete(null)}
+      >
+        <div className="modal-form">
+          <p className="confirm-message">
+            Remove draft purchase order <strong>{poToDelete?.id}</strong> for{' '}
+            <strong>{poToDelete?.supplierName}</strong>? This action cannot be undone.
+          </p>
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setPoToDelete(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="danger-btn"
+              onClick={() => {
+                if (!poToDelete) return
+                const targetId = poToDelete.id
+                setPoToDelete(null)
+                setActionError(null)
+                void deletePurchaseOrder(targetId).catch((err: unknown) =>
+                  setActionError(
+                    sanitizeUserError(err, 'Unable to delete purchase order.')
+                  )
+                )
+              }}
+            >
+              Delete Purchase Order
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(supplierToDelete)}
+        title="Delete Supplier"
+        subtitle="Please confirm before removing this supplier."
+        onClose={() => setSupplierToDelete(null)}
+      >
+        <div className="modal-form">
+          <p className="confirm-message">
+            Remove supplier <strong>{supplierToDelete?.name}</strong> from your directory?
+          </p>
+          <div className="modal-footer">
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setSupplierToDelete(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="danger-btn"
+              onClick={() => {
+                if (!supplierToDelete) return
+                const targetId = supplierToDelete.id
+                setSupplierToDelete(null)
+                setActionError(null)
+                void deleteSupplier(targetId).catch((err: unknown) =>
+                  setActionError(
+                    sanitizeUserError(err, 'Unable to delete supplier.')
+                  )
+                )
+              }}
+            >
+              Delete Supplier
+            </button>
+          </div>
+        </div>
       </Modal>
     </>
   )

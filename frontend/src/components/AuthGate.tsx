@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { useBizFlow } from '../context/bizFlowStore'
+import { sanitizeUserError } from '../utils/validation'
 import { BrandMark } from './BrandMark'
 
 type AuthMode = 'login' | 'register' | 'setup'
@@ -84,9 +85,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setPassword('')
     } catch (err) {
       setAuthError(
-        err instanceof Error
-          ? err.message
-          : 'Authentication failed. Please try again.'
+        sanitizeUserError(err, 'Unable to sign in. Please check your details and try again.')
       )
     } finally {
       setIsSubmitting(false)
